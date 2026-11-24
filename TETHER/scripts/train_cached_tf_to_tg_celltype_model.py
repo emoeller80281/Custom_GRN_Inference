@@ -75,6 +75,12 @@ def parse_args(argv=None):
               "while retaining its validation and test edges. Matching is exact."),
     )
     parser.add_argument(
+        "--keep_slice", action="append", default=[], metavar="TISSUE:SAMPLE:CELLTYPE",
+        help=("Repeat to use only these cell-type slices. Every --dataset sample needs at least one; "
+              "its other slices are dropped from train, val and test. CELLTYPE is the slice name, "
+              "with spaces or underscores (\"Erythroid cells\" = Erythroid_cells)."),
+    )
+    parser.add_argument(
         "--auto_holdout_celltypes", action=argparse.BooleanOptionalAction, default=True,
         help=("Also hold out every cell type of a --holdout_sample that appears in the "
               "training split of another sample. Matching is exact."),
@@ -170,6 +176,12 @@ def parse_args(argv=None):
         parser.error(
             f"--holdout_sample values must be TISSUE:SAMPLE; invalid: {malformed_holdouts}"
         )
+    malformed_keep = [
+        value for value in args.keep_slice
+        if value.count(":") < 2 or not all(part.strip() for part in value.split(":", 2))
+    ]
+    if malformed_keep:
+        parser.error(f"--keep_slice values must be TISSUE:SAMPLE:CELLTYPE; invalid: {malformed_keep}")
     if any(not value.strip() for value in args.holdout_celltype):
         parser.error("--holdout_celltype values must be nonempty")
     if args.lr <= 0 or args.pooling_temperature <= 0 or args.pos_weight <= 0:
@@ -622,6 +634,37 @@ def main(argv=None, extra_callbacks=()):
             + "\n".join(f"  {name}: expected {path}" for name, path in missing.items())
         )
 
+    # --keep_slice: {(tissue, sample): {slice}}; empty = every slice of every sample.
+    keep_slices = {}
+    for value in args.keep_slice:
+        tissue, sample_name, cell_type = value.split(":", 2)
+        keep_slices.setdefault((tissue, sample_name), set()).add(cell_type.strip().replace(" ", "_"))
+    if keep_slices:
+        unknown_keep = set(keep_slices) - set(source_specs)
+        unlisted = set(source_specs) - set(keep_slices)
+        if unknown_keep or unlisted:
+            raise ValueError(
+                "--keep_slice must name configured samples, and every sample needs one. "
+                f"Not configured: {sorted(':'.join(k) for k in unknown_keep)}; "
+                f"no --keep_slice: {sorted(':'.join(k) for k in unlisted)}"
+            )
+        for spec, (directory, _) in locations.items():
+            cached = set().union(*(
+                split["celltypes"] for split in
+                json.loads((directory / BINDING_MANIFEST).read_text())["splits"].values()
+            ))
+            absent = keep_slices[spec] - cached
+            if absent:
+                raise ValueError(
+                    f"--keep_slice {':'.join(spec)}: no cached slice {sorted(absent)}; "
+                    f"the cache has {sorted(cached)}"
+                )
+        logging.info("Keeping only these slices: %s",
+                     {":".join(spec): sorted(cts) for spec, cts in keep_slices.items()})
+
+    def kept(spec, celltypes):
+        return set(celltypes) & keep_slices[spec] if keep_slices else set(celltypes)
+
     if args.auto_holdout_celltypes and holdout_samples:
         # The build step records each split's cell types, so this needs no data loading.
         split_celltypes = {
@@ -634,11 +677,11 @@ def main(argv=None, extra_callbacks=()):
             for spec, (directory, _) in locations.items()
         }
         training_celltypes = set().union(*(
-            split_celltypes[spec].get("train", set())
+            kept(spec, split_celltypes[spec].get("train", set()))
             for spec in source_specs if spec not in holdout_samples
         ))
         holdout_sample_celltypes = set().union(*(
-            celltypes
+            kept(spec, celltypes)
             for spec in holdout_samples
             for celltypes in split_celltypes[spec].values()
         ))
@@ -668,6 +711,10 @@ def main(argv=None, extra_callbacks=()):
         "holdout_samples": sorted(":".join(spec) for spec in holdout_samples),
         "holdout_celltypes": sorted(holdout_celltypes),
         "sample_caches": sample_cache_dirs,
+        **({"keep_slices": sorted(
+            f"{tissue}:{sample}:{cell_type}"
+            for (tissue, sample), cts in keep_slices.items() for cell_type in cts
+        )} if keep_slices else {}),
         "scaler": {
             "edges_per_sample": scaler_edges_per_sample,
             "max_cells_per_pair": args.max_cells_per_pair,
@@ -707,11 +754,11 @@ def main(argv=None, extra_callbacks=()):
         for (tissue, sample_name), (directory, manifest) in locations.items()
     ]
 
-    available_train_celltypes = {
-        cell_type
+    available_train_celltypes = set().union(*(
+        kept((source["tissue"], source["sample_name"]),
+             source["splits"]["train"]["cell_type"].unique())
         for source in prepared_sources
-        for cell_type in source["splits"]["train"]["cell_type"].unique()
-    }
+    ))
     unknown_holdout_celltypes = holdout_celltypes - available_train_celltypes
     if unknown_holdout_celltypes:
         raise ValueError(
@@ -732,6 +779,29 @@ def main(argv=None, extra_callbacks=()):
             if frame.empty:
                 continue
             scores, binding_cache_file = source["binding_scores"][split_name]
+            spec = (source["tissue"], source["sample_name"])
+            if keep_slices and split_name != "train":
+                # --keep_slice also drops the other slices from val and test. As for the training
+                # holdout below, the scores are filtered with the same mask and saved under the
+                # content hash of the filtered frame, where the notebooks look for them.
+                keep = frame["cell_type"].isin(keep_slices[spec]).to_numpy()
+                dropped = int((~keep).sum())
+                if dropped:
+                    frame = frame.loc[keep].reset_index(drop=True)
+                    scores = scores[torch.from_numpy(keep)]
+                    logging.info("%s: dropped %s of %s %s edges outside --keep_slice", source_key,
+                                 f"{dropped:,}", f"{len(keep):,}", split_name)
+                    if not frame.empty:
+                        binding_cache_file = binding_score_cache_path(
+                            source["output_dir"] / "prepared", split_name, frame,
+                            tf_dna_checkpoint=args.tf_dna_checkpoint,
+                            max_peaks_per_tg=args.max_peaks_per_tg,
+                        )
+                        if not binding_cache_file.exists():
+                            _atomic_torch_save(scores, binding_cache_file)
+                config[f"{source_key}_{split_name}_dropped_by_keep_slice"] = dropped
+                if frame.empty:
+                    continue
             if split_name == "train":
                 original_edge_count = len(frame)
                 keep = np.ones(original_edge_count, dtype=bool)
@@ -739,6 +809,8 @@ def main(argv=None, extra_callbacks=()):
                     keep[:] = False
                 elif holdout_celltypes:
                     keep = ~frame["cell_type"].isin(holdout_celltypes).to_numpy()
+                if keep_slices:
+                    keep &= frame["cell_type"].isin(keep_slices[spec]).to_numpy()
                 removed_edge_count = int((~keep).sum())
                 if removed_edge_count:
                     # Binding rows are positional, so filter both with the same mask.

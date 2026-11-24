@@ -382,6 +382,13 @@ def main():
     holdout_specs = [tuple(value.split(":", 1)) for value in run_config.get("holdout_sample", [])]
     training_specs = [spec for spec in specs if spec not in holdout_specs]
     holdout_celltypes = set(run_config.get("holdout_celltype", []))
+    # --keep_slice runs trained and tested on these slices only; use the same slices here.
+    keep_slices = {}
+    for value in run_config.get("keep_slice", []):
+        tissue, sample_name, celltype = value.split(":", 2)
+        keep_slices.setdefault((tissue, sample_name), set()).add(celltype.replace(" ", "_"))
+    if keep_slices:
+        logging.info(f"Keeping only the run's --keep_slice slices: {sorted(run_config['keep_slice'])}")
     if args.holdout_celltypes_only and not holdout_celltypes:
         raise ValueError("--holdout_celltypes_only: the run did not hold out any cell types")
 
@@ -413,6 +420,7 @@ def main():
             source = load_source(run_config, tissue, sample_name)
             edges, scores = load_split_edges(
                 source, "test", run_config, binding_scorer, run_dir,
+                keep_slices.get((tissue, sample_name)) if keep_slices else None,
             )
             if edges is not None:
                 probabilities, inputs = predict(
@@ -434,6 +442,9 @@ def main():
     for tissue, sample_name in pending_holdouts:
         source = load_source(run_config, tissue, sample_name)
         celltypes = holdout_celltypes if args.holdout_celltypes_only else None
+        if keep_slices:
+            kept = keep_slices.get((tissue, sample_name), set())
+            celltypes = kept if celltypes is None else celltypes & kept
         split_grns = []
         for split_name in CHROMOSOME_SPLITS:
             edges, scores = load_split_edges(

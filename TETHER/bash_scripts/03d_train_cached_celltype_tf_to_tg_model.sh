@@ -24,6 +24,8 @@
 # Extra CLI arguments override the defaults below.
 # SPECIES selects the datasets (default mm10), and must match the 03c run that built the caches:
 #   sbatch --export=ALL,SPECIES=hg38 TETHER/bash_scripts/03d_train_cached_celltype_tf_to_tg_model.sh
+# HG38_SET=distinct_gt trains on one slice per ground truth (13 slices, 12 samples; see the list below):
+#   sbatch --export=ALL,SPECIES=hg38,HG38_SET=distinct_gt TETHER/bash_scripts/03d_train_cached_celltype_tf_to_tg_model.sh --run_name distinct_gt
 #
 # --species, --max_cells_per_pair, --max_peaks_per_tg and the other preprocessing
 # settings must match 03c. The job stops early and lists the expected cache paths
@@ -46,6 +48,7 @@ export NUMEXPR_NUM_THREADS=1
 
 SPECIES="${SPECIES:-mm10}"
 EXTRA_ARGS=()
+KEEP_ARGS=()
 if [ "$SPECIES" = "hg38" ]; then
 DATASETS=(
     # Third hg38 test (2026-11-17): two samples per tissue; bile duct and vena cava have one.
@@ -74,6 +77,41 @@ DATASETS=(
     "GSE319044_lung_spleen_immune:Spleen-SMO-04"
     "GSE319044_lung_spleen_immune:Spleen-SMO-1"
 )
+# HG38_SET=distinct_gt (2026-11-23): one slice per ground truth, 13 cell types in 12 tissues. No two kept
+# slices share a GT source set (macrophages = monocytes, keratinocytes = surface epithelium and the fibroblast
+# versions count as one), so a held-out cell type has no copy of its labels in training. 03d keeps only
+# these slices (--keep_slice); the caches still hold every slice of each sample.
+if [ "${HG38_SET:-}" = "distinct_gt" ]; then
+DATASETS=(
+    "ENCODE_liver:liver_adult_ENCDO757VPQ"           # Hepatocytes
+    "PBMC_10k_multiome:pbmc_10k"                     # Monocytes
+    "GSE249497_embryonic_orofacial:CS13_01"          # Neural progenitors
+    "GSE260926_fetal_femur:E72"                      # Perichondrium
+    "ENCODE_lung:lung_child_ENCDO575EGL"             # Fibroblasts
+    "GSE194122_bone_marrow:s1d1"                     # HSPCs, Erythroid cells
+    "GSE207335_epidermis:S2"                         # Keratinocytes
+    "GSE319044_lung_spleen_immune:Spleen-SMO-1"      # B cells
+    "ENCODE_bile_duct:bile_duct_adult_ENCDO575WHY"   # T cells
+    "ENCODE_colon:colon_adult_ENCDO186XRB"           # Plasma cells
+    "ENCODE_heart:heart_lv_adult_ENCDO411EVD"        # Cardiomyocytes
+    "ENCODE_pancreas:pancreas_adult_ENCDO221IPH"     # Pancreatic exocrine cells
+)
+KEEP_ARGS=(
+    --keep_slice "ENCODE_liver:liver_adult_ENCDO757VPQ:Hepatocytes"
+    --keep_slice "PBMC_10k_multiome:pbmc_10k:Monocytes"
+    --keep_slice "GSE249497_embryonic_orofacial:CS13_01:Neural_progenitors"
+    --keep_slice "GSE260926_fetal_femur:E72:Perichondrium"
+    --keep_slice "ENCODE_lung:lung_child_ENCDO575EGL:Fibroblasts"
+    --keep_slice "GSE194122_bone_marrow:s1d1:HSPCs"
+    --keep_slice "GSE194122_bone_marrow:s1d1:Erythroid_cells"
+    --keep_slice "GSE207335_epidermis:S2:Keratinocytes"
+    --keep_slice "GSE319044_lung_spleen_immune:Spleen-SMO-1:B_cells"
+    --keep_slice "ENCODE_bile_duct:bile_duct_adult_ENCDO575WHY:T_cells"
+    --keep_slice "ENCODE_colon:colon_adult_ENCDO186XRB:Plasma_cells"
+    --keep_slice "ENCODE_heart:heart_lv_adult_ENCDO411EVD:Cardiomyocytes"
+    --keep_slice "ENCODE_pancreas:pancreas_adult_ENCDO221IPH:Pancreatic_exocrine_cells"
+)
+fi
 # Must match 03c: the TF-DNA checkpoint is part of the sample cache key.
 EXTRA_ARGS=(--tf_dna_checkpoint "$PROJECT_DIR/checkpoints/tf_dna_hg38_3930720/epoch_18.ckpt")
 elif [ "$SPECIES" = "mm10" ]; then
@@ -127,6 +165,7 @@ srun python -u scripts/train_cached_tf_to_tg_celltype_model.py \
     --species "$SPECIES" \
     "${DATASET_ARGS[@]}" \
     "${EXTRA_ARGS[@]}" \
+    "${KEEP_ARGS[@]}" \
     --max_cells_per_pair 50 \
     --max_peaks_per_tg 50 \
     --epochs 100 \

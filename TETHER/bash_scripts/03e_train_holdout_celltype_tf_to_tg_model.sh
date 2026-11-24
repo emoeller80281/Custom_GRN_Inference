@@ -2,7 +2,7 @@
 #SBATCH --job-name=celltype_tf_tg
 #SBATCH --output=LOGS/celltype_tf_tg/celltype_tf_tg_%j.log
 #SBATCH --error=LOGS/celltype_tf_tg/celltype_tf_tg_%j.err
-#SBATCH --time=72:00:00
+#SBATCH --time=48:00:00
 #SBATCH --partition=dense
 #SBATCH --nodes=1
 # One A100. Each rank of the 4-GPU run 3992446 used about 103 GB.
@@ -25,6 +25,18 @@ export MKL_NUM_THREADS=1
 export OPENBLAS_NUM_THREADS=1
 export NUMEXPR_NUM_THREADS=1
 
+# Trains leave-one-out holdout models. 03d trains the full model without a holdout.
+# Submit from the repository root (which contains LOGS):
+#   sbatch --export=ALL,SPECIES=hg38 TETHER/bash_scripts/03e_train_holdout_celltype_tf_to_tg_model.sh \
+#       --holdout_sample ENCODE_heart:heart_lv_adult_ENCDO575WHY
+#
+# HG38_SET=distinct_gt with HOLDOUT_BY_TASK=1: array task N holds out tissue N of the 12 distinct_gt tissues
+# (list below) and names the run no_<tissue>. At most 6 jobs run at one time (%6):
+#   sbatch --array=0-11%6 --export=ALL,SPECIES=hg38,HG38_SET=distinct_gt,HOLDOUT_BY_TASK=1 \
+#       TETHER/bash_scripts/03e_train_holdout_celltype_tf_to_tg_model.sh
+# These runs use the model settings of the distinct_gt full model from 03d (job 4003314), so the holdout
+# models compare directly with it. First submission: array job 4003957 (2026-11-24).
+
 # Name the run after the held-out samples, e.g. holdout_heart_lv_adult_ENCDO575WHY.
 HOLDOUT_NAMES=()
 args=("$@")
@@ -34,7 +46,7 @@ for ((i = 0; i < ${#args[@]}; i++)); do
         --holdout_sample=*) value="${args[i]#*=}"; HOLDOUT_NAMES+=("${value#*:}") ;;
     esac
 done
-if [ "${#HOLDOUT_NAMES[@]}" -eq 0 ]; then
+if [ "${#HOLDOUT_NAMES[@]}" -eq 0 ] && [ "${HOLDOUT_BY_TASK:-0}" != "1" ]; then
     echo "ERROR: give at least one --holdout_sample TISSUE:SAMPLE (use 03d for a run without a holdout)" >&2
     exit 1
 fi
@@ -42,6 +54,10 @@ RUN_NAME="holdout_$(IFS=_; echo "${HOLDOUT_NAMES[*]}")"
 
 SPECIES="${SPECIES:-mm10}"
 EXTRA_ARGS=()
+KEEP_ARGS=()
+HOLDOUT_ARGS=()
+# Model settings of the earlier holdout runs; HG38_SET=distinct_gt replaces them.
+MODEL_ARGS=(--lr 3.335e-5 --num_heads 4 --d_model 128)
 if [ "$SPECIES" = "hg38" ]; then
 DATASETS=(
     "ENCODE_adrenal:adrenal_adult_ENCDO221IPH"
@@ -67,6 +83,66 @@ DATASETS=(
     "GSE319044_lung_spleen_immune:Spleen-SMO-04"
     "GSE319044_lung_spleen_immune:Spleen-SMO-1"
 )
+# HG38_SET=distinct_gt (2026-11-23): one slice per ground truth, 13 cell types in 12 tissues; the same
+# samples and --keep_slice list as 03d. See 03d for why these slices were chosen.
+if [ "${HG38_SET:-}" = "distinct_gt" ]; then
+DATASETS=(
+    "ENCODE_liver:liver_adult_ENCDO757VPQ"           # Hepatocytes
+    "PBMC_10k_multiome:pbmc_10k"                     # Monocytes
+    "GSE249497_embryonic_orofacial:CS13_01"          # Neural progenitors
+    "GSE260926_fetal_femur:E72"                      # Perichondrium
+    "ENCODE_lung:lung_child_ENCDO575EGL"             # Fibroblasts
+    "GSE194122_bone_marrow:s1d1"                     # HSPCs, Erythroid cells
+    "GSE207335_epidermis:S2"                         # Keratinocytes
+    "GSE319044_lung_spleen_immune:Spleen-SMO-1"      # B cells
+    "ENCODE_bile_duct:bile_duct_adult_ENCDO575WHY"   # T cells
+    "ENCODE_colon:colon_adult_ENCDO186XRB"           # Plasma cells
+    "ENCODE_heart:heart_lv_adult_ENCDO411EVD"        # Cardiomyocytes
+    "ENCODE_pancreas:pancreas_adult_ENCDO221IPH"     # Pancreatic exocrine cells
+)
+KEEP_ARGS=(
+    --keep_slice "ENCODE_liver:liver_adult_ENCDO757VPQ:Hepatocytes"
+    --keep_slice "PBMC_10k_multiome:pbmc_10k:Monocytes"
+    --keep_slice "GSE249497_embryonic_orofacial:CS13_01:Neural_progenitors"
+    --keep_slice "GSE260926_fetal_femur:E72:Perichondrium"
+    --keep_slice "ENCODE_lung:lung_child_ENCDO575EGL:Fibroblasts"
+    --keep_slice "GSE194122_bone_marrow:s1d1:HSPCs"
+    --keep_slice "GSE194122_bone_marrow:s1d1:Erythroid_cells"
+    --keep_slice "GSE207335_epidermis:S2:Keratinocytes"
+    --keep_slice "GSE319044_lung_spleen_immune:Spleen-SMO-1:B_cells"
+    --keep_slice "ENCODE_bile_duct:bile_duct_adult_ENCDO575WHY:T_cells"
+    --keep_slice "ENCODE_colon:colon_adult_ENCDO186XRB:Plasma_cells"
+    --keep_slice "ENCODE_heart:heart_lv_adult_ENCDO411EVD:Cardiomyocytes"
+    --keep_slice "ENCODE_pancreas:pancreas_adult_ENCDO221IPH:Pancreatic_exocrine_cells"
+)
+# Model settings of the distinct_gt full model (03d, job 4003314).
+MODEL_ARGS=(--lr 6.67e-5 --num_heads 8 --d_model 64)
+if [ "${HOLDOUT_BY_TASK:-0}" = "1" ]; then
+    HOLDOUTS=(
+        "liver|ENCODE_liver:liver_adult_ENCDO757VPQ"
+        "pbmc|PBMC_10k_multiome:pbmc_10k"
+        "orofacial|GSE249497_embryonic_orofacial:CS13_01"
+        "femur|GSE260926_fetal_femur:E72"
+        "lung|ENCODE_lung:lung_child_ENCDO575EGL"
+        "bone_marrow|GSE194122_bone_marrow:s1d1"
+        "epidermis|GSE207335_epidermis:S2"
+        "spleen|GSE319044_lung_spleen_immune:Spleen-SMO-1"
+        "bile_duct|ENCODE_bile_duct:bile_duct_adult_ENCDO575WHY"
+        "colon|ENCODE_colon:colon_adult_ENCDO186XRB"
+        "heart|ENCODE_heart:heart_lv_adult_ENCDO411EVD"
+        "pancreas|ENCODE_pancreas:pancreas_adult_ENCDO221IPH"
+    )
+    TASK_ID="${SLURM_ARRAY_TASK_ID:?HOLDOUT_BY_TASK=1 needs an array job (--array=0-11%6)}"
+    if [ "$TASK_ID" -ge "${#HOLDOUTS[@]}" ]; then
+        echo "ERROR: array task ${TASK_ID} >= ${#HOLDOUTS[@]} holdouts" >&2
+        exit 1
+    fi
+    entry="${HOLDOUTS[$TASK_ID]}"
+    HOLDOUT_ARGS=(--holdout_sample "${entry#*|}")
+    RUN_NAME="no_${entry%%|*}"
+    echo "Holdout task ${TASK_ID}: ${HOLDOUT_ARGS[*]} --run_name ${RUN_NAME}"
+fi
+fi
 # Must match 03c: the TF-DNA checkpoint is part of the sample cache key.
 EXTRA_ARGS=(--tf_dna_checkpoint "$PROJECT_DIR/checkpoints/tf_dna_hg38_3930720/epoch_18.ckpt")
 elif [ "$SPECIES" = "mm10" ]; then
@@ -104,15 +180,15 @@ srun python -u scripts/train_cached_tf_to_tg_celltype_model.py \
     --species "$SPECIES" \
     "${DATASET_ARGS[@]}" \
     "${EXTRA_ARGS[@]}" \
+    "${KEEP_ARGS[@]}" \
+    "${HOLDOUT_ARGS[@]}" \
     --max_cells_per_pair 50 \
     --max_peaks_per_tg 50 \
     --epochs 100 \
     --early_stopping_patience 100 \
     --plateau_patience 15 \
-    --lr 3.335e-5 \
+    "${MODEL_ARGS[@]}" \
     --dropout 0.01 \
-    --num_heads 4 \
-    --d_model 128 \
     --num_cross_attn_layers 2 \
     --accelerator gpu \
     --batch_size 256 \
