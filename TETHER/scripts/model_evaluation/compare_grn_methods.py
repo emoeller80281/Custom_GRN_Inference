@@ -55,6 +55,12 @@ sys.path.append(str(PROJECT_DIR))
 DATA_DIR = PROJECT_DIR.parent / "data"
 CHKPT_DIR = PROJECT_DIR / "checkpoints"
 
+# Each figure saved under PLOT_ROOT also gets a PDF copy at the same relative path under
+# PDF_PLOT_ROOT (see save_figure). TrueType fonts keep the PDF text editable.
+PLOT_ROOT = PROJECT_DIR / "new_plots"
+PDF_PLOT_ROOT = PROJECT_DIR / "plots_pdf"
+mpl.rcParams["pdf.fonttype"] = 42
+
 SELF_MODEL_METHOD = "TF-TG Model (self-trained)"
 CROSS_MODEL_METHOD = "TF-TG Model (cross-trained)"
 TFTG_MODEL_METHODS = {SELF_MODEL_METHOD, CROSS_MODEL_METHOD}
@@ -101,9 +107,9 @@ RENAMED_SAMPLES = {
 # Other-method GRN files use the renamed sample names, so no overrides are needed.
 OTHER_METHOD_SAMPLE = {}
 
-OTHER_METHOD_GRN_DIR = Path(
-    "/gpfs/Labs/Uzun/DATA/PROJECTS/2024.SINGLE_CELL_GRN_INFERENCE.MOELLER/formatted_GRNs_celltype"
-)
+# Default --other_method_grn_dir: one folder of formatted GRNs per species
+OTHER_METHOD_GRN_ROOT = Path("/gpfs/Labs/Uzun/DATA/PROJECTS/2024.SINGLE_CELL_GRN_INFERENCE.MOELLER")
+OTHER_METHOD_GRN_DIR_PATTERN = "{species}_formatted_GRNs_celltype"
 
 # Test-set chromosomes held out from training. These must match
 # build_tf_to_tg_celltype_data.py, which hard-codes the split per species.
@@ -172,6 +178,9 @@ RANDOM_BASELINE_HANDLE = Line2D([0], [0], label="Random baseline", **RANDOM_BASE
 # when a baseline is given. The random baseline is then 1 on these panels.
 LIFT_METRICS = ("precision", "f1", "recall", "fpr")
 
+# Boxplot panels that share one y-axis scale
+SHARED_YLIM_METRICS = ("f1", "recall", "fpr")
+
 sample_tissue_map = {
     "E7.5_rep1": "Embryo",
     "E7.5_rep2": "Embryo",
@@ -192,18 +201,41 @@ sample_tissue_map = {
     "liver_sample": "Liver",
     # hg38 ENCODE samples
     "adrenal_adult_ENCDO221IPH": "Adrenal",
+    "adrenal_adult_ENCDO856ZOJ": "Adrenal",
     "bile_duct_adult_ENCDO575WHY": "Bile duct",
+    "colon_adult_ENCDO186XRB": "Colon",
     "colon_adult_ENCDO856ZOJ": "Colon",
     "fallopian_tube_adult_ENCDO411EVD": "Fallopian tube",
+    "fallopian_tube_adult_ENCDO856ZOJ": "Fallopian tube",
+    "heart_lv_adult_ENCDO411EVD": "Heart LV",
     "heart_lv_adult_ENCDO575WHY": "Heart LV",
+    "liver_adult_ENCDO757VPQ": "Liver",
+    "liver_adult_ENCDO912EIY": "Liver",
     "lung_adult_ENCDO528BHB": "Lung",
+    "lung_child_ENCDO575EGL": "Lung",
     "pancreas_adult_ENCDO221IPH": "Pancreas",
+    "pancreas_child_ENCDO575EGL": "Pancreas",
+    "vena_cava_adult_ENCDO221IPH": "Vena cava",
     # other hg38 samples
     "s1d1": "Bone marrow",
+    "s1d2": "Bone marrow",
     "S1": "Epidermis",
+    "S2": "Epidermis",
     "Ex-1_Pre_tr1": "Skeletal muscle",
+    "Ex-1_Pre_tr2": "Skeletal muscle",
     "Spleen-SMO-04": "Spleen",
+    "Spleen-SMO-1": "Spleen",
+    "HDL163": "Spleen",
+    "LI004": "Spleen",
     "Retina_donor1": "Retina",
+    "Retina_donor2": "Retina",
+    "CS12_01": "Orofacial",
+    "CS13_01": "Orofacial",
+    "E59": "Femur",
+    "E72": "Femur",
+    "heart_1": "Heart",
+    "heart_2": "Heart",
+    "pbmc_10k": "PBMC",
 }
 
 # Heatmap rows: grouped by which TF-TG model scored them, or sorted by mean metric
@@ -1225,10 +1257,11 @@ def plot_selected_box_and_whisker_plots(
         if show_lift:
             plot_df = lift_over_baseline(plot_df, baseline_df, selected_column)
 
+        # Best method first: highest median, except for FPR, where lower is better.
         medians = (
             plot_df.groupby("method_name", observed=True)[selected_column]
             .median()
-            .sort_values(ascending=False, kind="stable")
+            .sort_values(ascending=(selected_column == "fpr"), kind="stable")
         )
         method_order = medians.index.tolist()
 
@@ -1272,7 +1305,6 @@ def plot_selected_box_and_whisker_plots(
         if legend is not None:
             legend.remove()
 
-        # Keep descending order to match the reference.
         # For rank annotations, lower FPR is better.
         ranks = medians.rank(
             method="min",
@@ -1307,6 +1339,9 @@ def plot_selected_box_and_whisker_plots(
                 ha="center",
                 va="bottom",
                 fontsize=10,
+                # White background, drawn above the random-baseline line
+                bbox={"boxstyle": "square,pad=0.1", "facecolor": "white", "edgecolor": "none"},
+                zorder=10,
             )
 
         _style_xticklabels(
@@ -1347,6 +1382,17 @@ def plot_selected_box_and_whisker_plots(
                 ),
             )
         ax.grid(False)
+
+    # Early F1, early recall and early FPR share one y-axis scale. The upper limit is the
+    # largest of the three, so no panel cuts off its whiskers.
+    shared_axes = [
+        ax for ax, column in zip(axes.flat, selected_columns)
+        if column in SHARED_YLIM_METRICS and ax.has_data()
+    ]
+    if shared_axes:
+        shared_ymax = max(ax.get_ylim()[1] for ax in shared_axes)
+        for ax in shared_axes:
+            ax.set_ylim(0, shared_ymax)
 
     fig.tight_layout()
 
@@ -1494,10 +1540,21 @@ def plot_metric_heatmap(rank_df, ordered_methods, metric_name, model_methods):
 
 
 def save_figure(fig, path):
+    """Save the PNG, plus a PDF copy as in celltype_model_evaluation.ipynb (cell 1):
+    new_plots/<x>.png -> plots_pdf/<x>.pdf. A PNG outside new_plots gets its PDF beside it."""
+    path = Path(path).resolve()
     path.parent.mkdir(parents=True, exist_ok=True)
     fig.savefig(path, dpi=300, bbox_inches="tight", facecolor="white")
+
+    if path.is_relative_to(PLOT_ROOT):
+        pdf_path = (PDF_PLOT_ROOT / path.relative_to(PLOT_ROOT)).with_suffix(".pdf")
+    else:
+        pdf_path = path.with_suffix(".pdf")
+    pdf_path.parent.mkdir(parents=True, exist_ok=True)
+    fig.savefig(pdf_path, format="pdf", bbox_inches="tight", facecolor="white")
+
     plt.close(fig)
-    logging.info(f"Saved {path}")
+    logging.info(f"Saved {path} and {pdf_path}")
 
 
 # ======================================================================
@@ -1521,8 +1578,9 @@ def parse_args():
     parser.add_argument("--plot_dir", type=Path, default=PROJECT_DIR / "new_plots",
                         help="Root of the plot folders (model_vs_other_method_boxplots/, rank_plots/). "
                              "Use a new folder per model set to keep earlier plots.")
-    parser.add_argument("--other_method_grn_dir", type=Path, default=OTHER_METHOD_GRN_DIR,
-                        help="One subfolder of formatted GRNs per other method")
+    parser.add_argument("--other_method_grn_dir", type=Path, default=None,
+                        help="One subfolder of formatted GRNs per other method. Default: "
+                             f"{OTHER_METHOD_GRN_ROOT}/{OTHER_METHOD_GRN_DIR_PATTERN}")
     parser.add_argument("--top_fraction", type=float, default=0.1,
                         help="Top-edge set A for the early metrics: this fraction of each method's edges")
     parser.add_argument("--n_random_shuffles", type=int, default=N_RANDOM_SHUFFLES)
@@ -1544,7 +1602,11 @@ def parse_args():
 
 def main():
     args = parse_args()
+    if args.other_method_grn_dir is None:
+        args.other_method_grn_dir = OTHER_METHOD_GRN_ROOT / OTHER_METHOD_GRN_DIR_PATTERN.format(species=args.species)
     logging.basicConfig(level=logging.INFO, format="%(asctime)s - %(levelname)s - %(message)s")
+    # PDF font subsetting logs every glyph at INFO
+    logging.getLogger("fontTools.subset").setLevel(logging.WARNING)
 
     if args.runs is None:
         run_specs = DEFAULT_MODEL_RUNS

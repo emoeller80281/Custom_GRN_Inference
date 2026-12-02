@@ -160,6 +160,10 @@ if (( GLOBAL_BATCH % NGPU )); then
     echo "ERROR: GLOBAL_BATCH ${GLOBAL_BATCH} is not divisible by ${NGPU} GPUs" >&2
     exit 1
 fi
+# LR schedule (default --lr_schedule plateau_cosine): constant --lr until val/loss has not improved for
+# --decay_patience epochs, then cosine decay to 1% of --lr over --decay_epochs epochs, then training stops.
+# Before 2026-11-24 these scripts passed --plateau_patience 15, which only acts with --lr_schedule plateau,
+# so the decay used the defaults (patience 5, 20 epochs). --epochs is only an upper limit.
 srun python -u scripts/train_cached_tf_to_tg_celltype_model.py \
     --devices "$NGPU" \
     --species "$SPECIES" \
@@ -168,9 +172,10 @@ srun python -u scripts/train_cached_tf_to_tg_celltype_model.py \
     "${KEEP_ARGS[@]}" \
     --max_cells_per_pair 50 \
     --max_peaks_per_tg 50 \
-    --epochs 100 \
-    --early_stopping_patience 100 \
-    --plateau_patience 15 \
+    --epochs 200 \
+    --early_stopping_patience 200 \
+    --decay_patience 15 \
+    --decay_epochs 40 \
     --lr 6.67e-5 \
     --dropout 0.01 \
     --num_heads 8 \

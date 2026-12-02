@@ -67,7 +67,11 @@ MODEL_RUNS = {
 
 def parse_args():
     parser = argparse.ArgumentParser(description=__doc__.split("\n", 1)[0])
-    parser.add_argument("--tissue", required=True, choices=sorted(MODEL_RUNS))
+    parser.add_argument(
+        "--tissue", required=True,
+        help="Top-level key of the subsample file. The model is the entry's 'model_run', "
+             "or MODEL_RUNS[tissue] when the entry has none.",
+    )
     parser.add_argument("--subsample_file", type=Path, default=SUBSAMPLE_FILE)
     parser.add_argument("--output_dir", type=Path, default=OUTPUT_DIR)
     parser.add_argument(
@@ -77,6 +81,12 @@ def parse_args():
     parser.add_argument("--batch_size", type=int, help="Default: the run's batch size")
     parser.add_argument("--num_workers", type=int, help="Default: the run's num_workers")
     parser.add_argument("--overwrite", action="store_true", help="Regenerate existing GRNs")
+    parser.add_argument(
+        "--n_draws", type=int, default=1,
+        help="Score each edge from this many random cell draws and average the probabilities. "
+             "Draw d uses seed run_seed + d, so draw 0 is the usual single-draw GRN. With more "
+             "than one draw, Score is the mean and Score_draw<d> holds each draw.",
+    )
     return parser.parse_args()
 
 
@@ -132,7 +142,10 @@ def main():
     args = parse_args()
     logging.basicConfig(level=logging.INFO, format="%(asctime)s - %(levelname)s - %(message)s")
 
-    subsample_info = json.loads(args.subsample_file.read_text())[args.tissue]
+    subsample_dict = json.loads(args.subsample_file.read_text())
+    if args.tissue not in subsample_dict:
+        raise KeyError(f"{args.tissue!r} not in {args.subsample_file}: {sorted(subsample_dict)}")
+    subsample_info = subsample_dict[args.tissue]
     dataset = subsample_info["dataset"]
     data_sample = subsample_info["sample_name"]
     cell_type = subsample_info["cell_type"]
@@ -147,7 +160,9 @@ def main():
         logging.info(f"All {len(out_paths)} subsample GRNs exist in {out_dir}. Use --overwrite.")
         return
 
-    run_dir = PROJECT_DIR / "checkpoints" / "celltype_tf_tg" / MODEL_RUNS[args.tissue]
+    run_dir = PROJECT_DIR / "checkpoints" / "celltype_tf_tg" / (
+        subsample_info.get("model_run") or MODEL_RUNS[args.tissue]
+    )
     run_config = json.loads((run_dir / "run_config.json").read_text())
     holdouts = run_config.get("holdout_sample", [])
     if f"{dataset}:{cache_sample}" not in holdouts:
@@ -191,11 +206,19 @@ def main():
         )
         split_grns = []
         for split_name, (edges, scores) in splits.items():
-            probabilities, inputs = predict(
-                model, edges, scores, source, run_config, args, device,
-                desc=f"{args.tissue} {name} {split_name}",
-            )
-            split_grns.append(to_grn(inputs, probabilities, dataset))
+            draws = []
+            for draw in range(args.n_draws):
+                draw_config = {**run_config, "seed": run_config["seed"] + draw}
+                probabilities, inputs = predict(
+                    model, edges, scores, source, draw_config, args, device,
+                    desc=f"{args.tissue} {name} {split_name} draw {draw}",
+                )
+                draws.append(probabilities)
+            split_grn = to_grn(inputs, np.mean(draws, axis=0), dataset)
+            if args.n_draws > 1:
+                for draw, probabilities in enumerate(draws):
+                    split_grn[f"Score_draw{draw}"] = probabilities
+            split_grns.append(split_grn)
         grn = pd.concat(split_grns, ignore_index=True)
         log_auroc(f"{args.tissue} {name}", grn)
         grn.to_csv(out_paths[name], index=False)

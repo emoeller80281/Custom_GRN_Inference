@@ -52,15 +52,15 @@ EXPERIMENT_LIST=(
 # Get the current experiment based on SLURM_ARRAY_TASK_ID
 TASK_ID=${SLURM_ARRAY_TASK_ID:-0}
 
-if [ ${TASK_ID} -ge ${#EXPERIMENT_LIST[@]} ]; then
-    echo "ERROR: SLURM_ARRAY_TASK_ID (${TASK_ID}) exceeds number of experiments (${#EXPERIMENT_LIST[@]})"
-    exit 1
-fi
-
 # RUN_DIRS="name1 name2" (environment) replaces EXPERIMENT_LIST, for example:
 #   sbatch --array=0 --export=ALL,RUN_DIRS="celltype_distinct_gt_4003314_*" TETHER/bash_scripts/run_generate_grns_from_model.sh
 if [ -n "${RUN_DIRS:-}" ]; then
     read -r -a EXPERIMENT_LIST <<< "${RUN_DIRS}"
+fi
+
+if [ ${TASK_ID} -ge ${#EXPERIMENT_LIST[@]} ]; then
+    echo "ERROR: SLURM_ARRAY_TASK_ID (${TASK_ID}) exceeds number of experiments (${#EXPERIMENT_LIST[@]})"
+    exit 1
 fi
 
 RUN_DIR="${EXPERIMENT_LIST[$TASK_ID]}"
