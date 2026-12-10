@@ -14,6 +14,7 @@ TETHER/cached_data_standardized
 TETHER/cached_data_balanced
 TETHER/cached_data_cell_type_specific
 TETHER/cached_data_full_pos
+TETHER/testing_results
 jupyter_urls/
 jupyter_dense*.sh
 data/tf_data
@@ -80,6 +81,7 @@ TETHER/cell_type_specific_model_variant
 TETHER/.claude
 .agents
 .pytest_cache
+pyrefly.toml
 
 calculate_gpu_cost.py
 

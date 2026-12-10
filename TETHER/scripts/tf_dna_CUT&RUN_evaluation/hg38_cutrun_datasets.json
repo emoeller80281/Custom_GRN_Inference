@@ -1,0 +1,57 @@
+{
+  "series_notes": {
+    "GSE207573": "786-O, anti-V5. HIF-2a is an endogenous knock-in; HIF-1a is exogenous. V5_control_786O is wild-type 786-O with anti-V5 (union of 3 replicates), scored with the EPAS1 embedding.",
+    "GSE252694": "MCF-7, no RNase A treatment; one narrowPeak from two pooled replicates (hg38).",
+    "GSE255699": "BxPC3 pancreatic adenocarcinoma; one combined narrowPeak from three replicates (hg38).",
+    "GSE235303": "Peripheral-blood CD34+ HSPCs (hg19). The files have p-value calls only (~1 million peaks, median q ~0.85), so peaks with q < 0.01 are kept.",
+    "GSE136251": "CD34+-derived erythroid precursors, day 7 (hg19).",
+    "GSE104676": "HUDEP-2 erythroid progenitors, 60-min digestion (hg19).",
+    "GSE183295": "Rh30 rhabdomyosarcoma, PAX3-FOXO1-FKBP, DMSO (hg19).",
+    "GSE246722": "IMR-32 neuroblastoma, MYCN vs IgG (hg19)."
+  },
+  "datasets": [
+    {"dataset": "EPAS1_786O_rep1", "tf_name": "EPAS1", "series": "GSE207573", "role": "replicate", "assembly": "hg38", "geo_samples": ["GSM6297408"], "title_keyword": "HIF-2a KIN, anti-V5", "files": ["GSE207573_YC034_on_YC028_peaks_peaks.removedblacklist.narrowPeak.gz"]},
+    {"dataset": "EPAS1_786O_rep2", "tf_name": "EPAS1", "series": "GSE207573", "role": "replicate", "assembly": "hg38", "geo_samples": ["GSM6297409"], "title_keyword": "HIF-2a KIN, anti-V5", "files": ["GSE207573_YC058_on_YC052_peaks_peaks.removedblacklist.narrowPeak.gz"]},
+    {"dataset": "EPAS1_786O_rep3", "tf_name": "EPAS1", "series": "GSE207573", "role": "replicate", "assembly": "hg38", "geo_samples": ["GSM6297410"], "title_keyword": "HIF-2a KIN, anti-V5", "files": ["GSE207573_YC072_on_YC065_peaks_peaks.removedblacklist.narrowPeak.gz"]},
+    {"dataset": "HIF1A_786O_rep1", "tf_name": "HIF1A", "series": "GSE207573", "role": "replicate", "assembly": "hg38", "geo_samples": ["GSM6297426"], "title_keyword": "HIF-1a, anti-V5", "files": ["GSE207573_YC037_on_YC031_peaks_peaks.removedblacklist.narrowPeak.gz"]},
+    {"dataset": "HIF1A_786O_rep2", "tf_name": "HIF1A", "series": "GSE207573", "role": "replicate", "assembly": "hg38", "geo_samples": ["GSM6297427"], "title_keyword": "HIF-1a, anti-V5", "files": ["GSE207573_YC061_on_YC055_peaks_peaks.removedblacklist.narrowPeak.gz"]},
+    {"dataset": "HIF1A_786O_rep3", "tf_name": "HIF1A", "series": "GSE207573", "role": "replicate", "assembly": "hg38", "geo_samples": ["GSM6297428"], "title_keyword": "HIF-1a, anti-V5", "files": ["GSE207573_YC075_on_YC068_peaks_peaks.removedblacklist.narrowPeak.gz"]},
+    {"dataset": "V5_control_786O", "tf_name": "EPAS1", "series": "GSE207573", "role": "control", "assembly": "hg38", "geo_samples": ["GSM6297402", "GSM6297403", "GSM6297404"], "title_keyword": "WT, anti-V5", "files": ["GSE207573_YC033_on_YC027_peaks_peaks.removedblacklist.narrowPeak.gz", "GSE207573_YC057_on_YC051_peaks_peaks.removedblacklist.narrowPeak.gz", "GSE207573_YC071_on_YC064_peaks_peaks.removedblacklist.narrowPeak.gz"], "exclusion_group": "V5_control"},
+    {"dataset": "MYC_MCF7", "tf_name": "MYC", "series": "GSE252694", "role": "primary", "assembly": "hg38", "geo_samples": ["GSM8005316", "GSM8005317"], "title_keyword": "no RNase, MYC", "files": ["GSE252694_MCF7.MYC.CR.woRNase.peaks.narrowPeak.gz"]},
+    {"dataset": "SRF_BxPC3", "tf_name": "SRF", "series": "GSE255699", "role": "primary", "assembly": "hg38", "geo_samples": ["GSM8078015", "GSM8078016", "GSM8078017"], "title_keyword": "BxPC3, SRF", "files": ["GSE255699_BxPC3_CUTRUN_SRF_Rep123_peaks.narrowPeak.gz"]},
+    {"dataset": "CUX1_CD34_rep1", "tf_name": "CUX1", "series": "GSE235303", "role": "replicate", "assembly": "hg19", "geo_samples": ["GSM7498571"], "title_keyword": "CD34, CUX1, rep1", "files": ["GSM7498571_CD34_CUX1_biol_rep1_peaks.narrowPeak.gz"], "min_neg_log10_q": 2.0},
+    {"dataset": "CUX1_CD34_rep2", "tf_name": "CUX1", "series": "GSE235303", "role": "replicate", "assembly": "hg19", "geo_samples": ["GSM7498572"], "title_keyword": "CD34, CUX1, rep2", "files": ["GSM7498572_CD34_CUX1_biol_rep2_peaks.narrowPeak.gz"], "min_neg_log10_q": 2.0},
+    {"dataset": "GATA1_CD34_rep1", "tf_name": "GATA1", "series": "GSE235303", "role": "replicate", "assembly": "hg19", "geo_samples": ["GSM7498575"], "title_keyword": "CD34, GATA1, rep1", "files": ["GSM7498575_CD34_GATA1_biol_rep1_peaks.narrowPeak.gz"], "min_neg_log10_q": 2.0},
+    {"dataset": "GATA1_CD34_rep2", "tf_name": "GATA1", "series": "GSE235303", "role": "replicate", "assembly": "hg19", "geo_samples": ["GSM7498576"], "title_keyword": "CD34, GATA1, rep2", "files": ["GSM7498576_CD34_GATA1_biol_rep2_peaks.narrowPeak.gz"], "min_neg_log10_q": 2.0},
+    {"dataset": "GATA1_erythroid_D7", "tf_name": "GATA1", "series": "GSE136251", "role": "primary", "assembly": "hg19", "geo_samples": ["GSM4043375"], "title_keyword": "GATA1_CD34_rep1", "files": ["GSM4043375_GATA1_D7_S11_peaks.narrowPeak.gz"]},
+    {"dataset": "BCL11A_HUDEP2_rep1", "tf_name": "BCL11A", "series": "GSE104676", "role": "replicate", "assembly": "hg19", "geo_samples": ["GSM2805366"], "title_keyword": "BCL11A_HUDEP2_rep1_60min", "files": ["GSM2805366_CR8_BCL11A_HDP_60min_Rep1_peaks.narrowPeak.gz"]},
+    {"dataset": "BCL11A_HUDEP2_rep2", "tf_name": "BCL11A", "series": "GSE104676", "role": "replicate", "assembly": "hg19", "geo_samples": ["GSM2805367"], "title_keyword": "BCL11A_HUDEP2_rep2_60min", "files": ["GSM2805367_CR8_BCL11A_HDP_60min_Rep2_peaks.narrowPeak.gz"]},
+    {"dataset": "BCL11A_HUDEP2_rep3", "tf_name": "BCL11A", "series": "GSE104676", "role": "replicate", "assembly": "hg19", "geo_samples": ["GSM2805368"], "title_keyword": "BCL11A_HUDEP2_rep3_60min", "files": ["GSM2805368_CR8_BCL11A_HDP_60min_Rep3_peaks.narrowPeak.gz"]},
+    {"dataset": "RUNX1_Rh30_rep1", "tf_name": "RUNX1", "series": "GSE183295", "role": "replicate", "assembly": "hg19", "geo_samples": ["GSM5555107"], "title_keyword": "CUT&RUN_RUNX1_DMSO_rep1", "files": ["GSM5555107_5946-1-RUNX1-dTAG0hrA_macs2_q0.01_peaks.narrowPeak.gz"]},
+    {"dataset": "RUNX1_Rh30_rep2", "tf_name": "RUNX1", "series": "GSE183295", "role": "replicate", "assembly": "hg19", "geo_samples": ["GSM5555108"], "title_keyword": "CUT&RUN_RUNX1_DMSO_rep2", "files": ["GSM5555108_5946-2-RUNX1-dTAG0hrB_macs2_q0.01_peaks.narrowPeak.gz"]},
+    {"dataset": "MYOD1_Rh30_rep1", "tf_name": "MYOD1", "series": "GSE183295", "role": "replicate", "assembly": "hg19", "geo_samples": ["GSM5555101"], "title_keyword": "CUT&RUN_MYOD_DMSO_rep1", "files": ["GSM5555101_6059-1-MYOD-dTAG0hrA_macs2_q0.01_peaks.narrowPeak.gz"]},
+    {"dataset": "MYOD1_Rh30_rep2", "tf_name": "MYOD1", "series": "GSE183295", "role": "replicate", "assembly": "hg19", "geo_samples": ["GSM5555102"], "title_keyword": "CUT&RUN_MYOD_DMSO_rep2", "files": ["GSM5555102_6059-2-MYOD-dTAG0hrB_macs2_q0.01_peaks.narrowPeak.gz"]},
+    {"dataset": "MYCN_IMR32", "tf_name": "MYCN", "series": "GSE246722", "role": "primary", "assembly": "hg19", "geo_samples": ["GSM7876033"], "title_keyword": "IMR32_MYCN", "files": ["GSM7876033_diff_peaks_CR597_IMR32_MYCN_vs_CR593_IMR32_IgG.MAPQ30_blackfiltered_keepdupauto_noMT_peaks.narrowPeak.gz"]}
+  ],
+  "reproducible_sets": [
+    {"dataset": "EPAS1_786O_reproducible", "anchor": "EPAS1_786O_rep1", "require": ["EPAS1_786O_rep2", "EPAS1_786O_rep3"], "exclude": ["V5_control_786O"], "description": "replicate-1 peaks overlapping replicates 2 and 3, none overlapping wild-type anti-V5"},
+    {"dataset": "HIF1A_786O_reproducible", "anchor": "HIF1A_786O_rep1", "require": ["HIF1A_786O_rep2", "HIF1A_786O_rep3"], "exclude": ["V5_control_786O"], "description": "replicate-1 peaks overlapping replicates 2 and 3, none overlapping wild-type anti-V5"},
+    {"dataset": "CUX1_CD34_reproducible", "anchor": "CUX1_CD34_rep1", "require": ["CUX1_CD34_rep2"], "exclude": [], "description": "replicate-1 peaks overlapping every other replicate"},
+    {"dataset": "GATA1_CD34_reproducible", "anchor": "GATA1_CD34_rep1", "require": ["GATA1_CD34_rep2"], "exclude": [], "description": "replicate-1 peaks overlapping every other replicate"},
+    {"dataset": "BCL11A_HUDEP2_reproducible", "anchor": "BCL11A_HUDEP2_rep1", "require": ["BCL11A_HUDEP2_rep2", "BCL11A_HUDEP2_rep3"], "exclude": [], "description": "replicate-1 peaks overlapping every other replicate"},
+    {"dataset": "RUNX1_Rh30_reproducible", "anchor": "RUNX1_Rh30_rep1", "require": ["RUNX1_Rh30_rep2"], "exclude": [], "description": "replicate-1 peaks overlapping every other replicate"},
+    {"dataset": "MYOD1_Rh30_reproducible", "anchor": "MYOD1_Rh30_rep1", "require": ["MYOD1_Rh30_rep2"], "exclude": [], "description": "replicate-1 peaks overlapping every other replicate"}
+  ],
+  "tf_consensus": {
+    "EPAS1": ["RCGTG", "(?=[AG]CGTG|CACG[CT])"],
+    "HIF1A": ["RCGTG", "(?=[AG]CGTG|CACG[CT])"],
+    "MYC": ["CACGTG", "(?=CACGTG)"],
+    "MYCN": ["CACGTG", "(?=CACGTG)"],
+    "SRF": ["CArG", "(?=CC[AT]{6}GG)"],
+    "CUX1": ["ATCRAT", "(?=ATC[AG]AT|AT[CT]GAT)"],
+    "GATA1": ["WGATAR", "(?=[AT]GATA[AG]|[CT]TATC[AT])"],
+    "BCL11A": ["TGACCA", "(?=TGACCA|TGGTCA)"],
+    "RUNX1": ["TGYGGT", "(?=TG[CT]GGT|ACC[AG]CA)"],
+    "MYOD1": ["CAGCTG", "(?=CAGCTG)"]
+  }
+}

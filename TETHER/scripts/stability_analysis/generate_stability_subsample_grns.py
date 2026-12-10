@@ -87,6 +87,12 @@ def parse_args():
              "Draw d uses seed run_seed + d, so draw 0 is the usual single-draw GRN. With more "
              "than one draw, Score is the mean and Score_draw<d> holds each draw.",
     )
+    parser.add_argument(
+        "--max_cells_per_pair", type=int,
+        help="Cells in each edge's bag. Default: the run's max_cells_per_pair. The model scores "
+             "each cell separately and pools with a log-mean-exp, so any bag size works; scale "
+             "--batch_size down to keep batch_size x cells about the same for GPU memory.",
+    )
     return parser.parse_args()
 
 
@@ -177,6 +183,11 @@ def main():
     logging.info(f"Loading model from {checkpoint}")
     model = LitTFTGRegulationModel.load_from_checkpoint(str(checkpoint), map_location="cpu")
     model.requires_grad_(False).eval().to(device)
+    if args.max_cells_per_pair is not None:
+        logging.info(
+            f"Cells per bag: {args.max_cells_per_pair} (run used {run_config['max_cells_per_pair']})"
+        )
+        run_config = {**run_config, "max_cells_per_pair": args.max_cells_per_pair}
     binding_scorer = BindingScorer(run_config, device)
 
     source = load_source(run_config, dataset, data_sample, cache_sample)

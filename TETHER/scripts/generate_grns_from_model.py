@@ -57,6 +57,15 @@ CHROMOSOME_SPLITS = ("train", "val", "test")
 
 
 def parse_args():
+    """Parse the command line and resolve the model run directory.
+
+    ``--run_dir`` can be a path, or a run name under
+    ``PROJECT_DIR/checkpoints/celltype_tf_tg``. The parser stops with an error if
+    the resolved directory has no ``run_config.json``.
+
+    Returns:
+        argparse.Namespace: The parsed arguments. ``run_dir`` is a resolved ``Path``.
+    """
     parser = argparse.ArgumentParser(description=__doc__.split("\n", 1)[0])
     parser.add_argument(
         "--run_dir", required=True,
@@ -85,7 +94,18 @@ def parse_args():
 
 
 def source_specs(run_config):
-    "Retrieve a list of (tissue, sample name) tuples from the run config"
+    """Return the samples of a run as (tissue, sample name) tuples.
+
+    Reads ``run_config["dataset"]`` (a ``"tissue:sample"`` string or a list of
+    them). Older run configs have no ``dataset`` key; for them, the function uses
+    ``run_config["tissue"]`` and ``run_config["sample_name"]``.
+
+    Args:
+        run_config (dict): The run's ``run_config.json``.
+
+    Returns:
+        list[tuple[str, str]]: One (tissue, sample name) tuple per sample.
+    """
     configured = run_config.get("dataset")
     if not configured:
         configured = [f"{run_config['tissue']}:{run_config['sample_name']}"]
@@ -95,8 +115,30 @@ def source_specs(run_config):
 
 
 def load_multiome_data(run_config, tissue, sample_name):
-    """
-    Recreate the RNA and ATAC matrix order used by the training script.
+    """Load a sample's RNA and ATAC data in the same order as the training script.
+
+    The cell rows, gene columns and peak columns must match the training script,
+    because the cached edges and cell pools hold row and column positions. The
+    function:
+
+    * keeps only cells that are in both modalities, in RNA order;
+    * keeps only peaks on autosomes (chr1-19 for mm10, chr1-22 for other species);
+    * makes gene names upper case and, if two genes then have the same name,
+      keeps the gene with the most counts.
+
+    Args:
+        run_config (dict): The run's ``run_config.json``. Uses ``data_dir`` and
+            ``species``.
+        tissue (str): Tissue (dataset) folder name.
+        sample_name (str): Sample folder name.
+
+    Returns:
+        tuple[AnnData, AnnData]: The RNA and ATAC AnnData objects, with the same
+        cell rows.
+
+    Raises:
+        ValueError: If no peak name is on an autosome. Peak names must have the
+            form ``chrom:start-end``.
     """
     data_dir = Path(run_config["data_dir"])
     mdata = mu.read(
@@ -136,6 +178,17 @@ def load_multiome_data(run_config, tissue, sample_name):
 
 
 def load_cell_pools(source_dir):
+    """Load the cell pool of each (sample, cell type) slice from a prepared source.
+
+    Args:
+        source_dir (Path): The sample's ``prepared_sources/<tissue>__<sample>``
+            directory. It must hold ``prepared_manifest.json`` and
+            ``cell_pools.npz``.
+
+    Returns:
+        dict[tuple[str, str], np.ndarray]: Maps (sample_id, cell_type) to the
+        int64 row positions of that slice's cells in the RNA and ATAC matrices.
+    """
     with open(source_dir / "prepared_manifest.json") as handle:
         manifest = json.load(handle)
 
@@ -149,7 +202,29 @@ def load_cell_pools(source_dir):
 
 
 def load_source(run_config, tissue, sample_name):
-    """Load the cached matrices, peaks and cell pools of one sample."""
+    """Load the matrices, peak sequences and cell pools of one sample.
+
+    Args:
+        run_config (dict): The run's ``run_config.json``. Uses ``cache_dir``,
+            ``data_dir`` and ``species``.
+        tissue (str): Tissue (dataset) folder name.
+        sample_name (str): Sample folder name.
+
+    Returns:
+        dict: The sample source, with these keys:
+
+        * ``tissue``, ``sample_name``: The arguments.
+        * ``source_dir``: The prepared source cache directory.
+        * ``rna_names``: Upper-case gene names, in RNA column order.
+        * ``rna_mat``, ``atac_mat``: The cells x genes and cells x peaks matrices.
+        * ``atac_peak_tensor``: The encoded DNA sequence of each peak.
+        * ``cell_pools``: The output of :func:`load_cell_pools`.
+
+    Raises:
+        FileNotFoundError: If the prepared source cache does not exist.
+        ValueError: If the number of peaks is not the same as the number of
+            cached peak sequences.
+    """
     source_dir = (
         Path(run_config["cache_dir"]) / "prepared_sources" / f"{tissue}__{sample_name}"
     )
@@ -180,6 +255,20 @@ def load_source(run_config, tissue, sample_name):
 
 
 def check_gene_indices(split_df, rna_names, source=""):
+    """Make sure that the cached RNA column of each TF and TG points to that gene.
+
+    A mismatch shows that the edge cache and the current ``multiome_processed.h5mu``
+    have a different gene order, for example after the h5mu was rebuilt.
+
+    Args:
+        split_df (pd.DataFrame): Edges with ``tf_rna_col``, ``tf_name``,
+            ``tg_rna_col`` and ``tg_id`` columns.
+        rna_names (np.ndarray): Gene names in RNA column order.
+        source (str): Label for the error message.
+
+    Raises:
+        AssertionError: If one or more rows point to a different gene.
+    """
     for col, name_col in (("tf_rna_col", "tf_name"), ("tg_rna_col", "tg_id")):
         found = rna_names[split_df[col].to_numpy()]
         expected = split_df[name_col].to_numpy()
@@ -191,7 +280,26 @@ def check_gene_indices(split_df, rna_names, source=""):
 
 
 def find_cached_binding_scores(source, split_name, split_df, run_config):
-    """Return the cached binding scores for a split, or None if no cache matches."""
+    """Return the cached binding scores of a split, or None if no cache matches.
+
+    Looks in two locations, in this order:
+
+    1. The path that ``binding_score_cache_path`` makes from the split's edges,
+       the TF-DNA checkpoint and ``max_peaks_per_tg``.
+    2. The file that the source's binding manifest names for this split.
+
+    A file is used only if its shape is (number of edges, ``max_peaks_per_tg``).
+
+    Args:
+        source (dict): A sample source from :func:`load_source`.
+        split_name (str): ``"train"``, ``"val"`` or ``"test"``.
+        split_df (pd.DataFrame): All edges of the split, before any cell type filter.
+        run_config (dict): The run's ``run_config.json``.
+
+    Returns:
+        torch.Tensor | None: Binding scores of shape (n_edges, max_peaks_per_tg),
+        or None.
+    """
     source_dir = source["source_dir"]
     candidates = [binding_score_cache_path(
         source_dir / "prepared",
@@ -221,7 +329,16 @@ def find_cached_binding_scores(source, split_name, split_df, run_config):
 
 
 class BindingScorer:
-    """Compute binding scores that are not cached. Loads the TF-DNA model on first use."""
+    """Compute binding scores that are not cached. Loads the TF-DNA model on first use.
+
+    The TF-DNA model loads only when the first uncached split needs it. If all
+    scores are cached, the model does not load.
+
+    Args:
+        run_config (dict): The run's ``run_config.json``. Uses ``species``,
+            ``tf_dna_checkpoint``, ``max_peaks_per_tg`` and ``binding_chunk_size``.
+        device (torch.device): Device for the TF-DNA model.
+    """
 
     def __init__(self, run_config, device):
         self.run_config = run_config
@@ -229,6 +346,17 @@ class BindingScorer:
         self.binding = None
 
     def __call__(self, name, frame, source, prepared_dir):
+        """Compute the binding scores of a set of edges and save them to a cache.
+
+        Args:
+            name (str): Name of the split, for the cache file and the log.
+            frame (pd.DataFrame): The edges to score.
+            source (dict): A sample source from :func:`load_source`.
+            prepared_dir (Path): Directory for the binding score cache.
+
+        Returns:
+            torch.Tensor: Binding scores of shape (len(frame), max_peaks_per_tg).
+        """
         if self.binding is None:
             self.binding = load_binding_model(SimpleNamespace(
                 species=self.run_config["species"],
@@ -260,7 +388,25 @@ class BindingScorer:
 
 def load_split_edges(source, split_name, run_config, binding_scorer, run_dir,
                      celltypes=None):
-    """Load one chromosome split of a sample with its binding scores."""
+    """Load the edges of one chromosome split of a sample, with their binding scores.
+
+    Uses cached binding scores if they exist. If not, ``binding_scorer`` computes
+    them into ``<run_dir>/holdout_evaluation/<tissue>__<sample>/prepared``.
+
+    Args:
+        source (dict): A sample source from :func:`load_source`.
+        split_name (str): ``"train"``, ``"val"`` or ``"test"``.
+        run_config (dict): The run's ``run_config.json``.
+        binding_scorer (BindingScorer): Computes scores that are not cached.
+        run_dir (Path): The model run directory.
+        celltypes (Iterable[str] | None): Keep only edges of these cell types.
+            None keeps all cell types.
+
+    Returns:
+        tuple[pd.DataFrame | None, torch.Tensor | None]: The edges and their
+        binding scores, in the same row order. (None, None) if the split file
+        does not exist or no edge is left after the cell type filter.
+    """
     split_path = source["source_dir"] / f"edges_{split_name}.parquet"
     if not split_path.is_file():
         return None, None
@@ -291,7 +437,30 @@ def load_split_edges(source, split_name, run_config, binding_scorer, run_dir,
 
 @torch.no_grad()
 def predict(model, edges, binding_scores, source, run_config, args, device, desc):
-    """Return the edge probabilities of the model for one sample's edges."""
+    """Return the model's edge probabilities for one sample's edges.
+
+    Each edge gets one bag of up to ``run_config["max_cells_per_pair"]`` cells
+    from its (sample, cell type) cell pool. The draw is fixed by
+    ``run_config["seed"]`` and the edge's row position, so the same seed gives
+    the same cells. Batch size and number of workers do not change the draw.
+
+    Args:
+        model (LitTFTGRegulationModel): The trained model, in eval mode on ``device``.
+        edges (pd.DataFrame): The edges, from :func:`load_split_edges`.
+        binding_scores (torch.Tensor): Binding scores of the edges, same row order.
+        source (dict): A sample source from :func:`load_source`.
+        run_config (dict): The run's ``run_config.json``. Uses
+            ``max_peaks_per_tg``, ``max_cells_per_pair``, ``seed``, and
+            ``batch_size`` and ``num_workers`` if ``args`` does not set them.
+        args (Namespace): Has ``batch_size`` and ``num_workers``. None or 0
+            for ``batch_size``, and None for ``num_workers``, use the run's value.
+        device (torch.device): Device that the model is on.
+        desc (str): Label for the progress bar.
+
+    Returns:
+        tuple[np.ndarray, pd.DataFrame]: The edge probabilities, and the edges in
+        the same order (index reset).
+    """
     dataset = TFTGEdgeBagDataset(
         edges,
         tf_embeddings_tensor=None,
@@ -329,6 +498,18 @@ def predict(model, edges, binding_scores, source, run_config, args, device, desc
 
 
 def to_grn(inputs, probabilities, tissue):
+    """Make a GRN table from edges and their predicted probabilities.
+
+    Args:
+        inputs (pd.DataFrame): Edges with ``sample_id``, ``cell_type``,
+            ``tf_name``, ``tg_id`` and ``label`` columns.
+        probabilities (np.ndarray): One score per edge, in the same order.
+        tissue (str): Value for the ``Tissue`` column.
+
+    Returns:
+        pd.DataFrame: The GRN, with the columns in ``GRN_COLUMNS``. Source and
+        Target names are upper case.
+    """
     return (
         inputs[["sample_id", "cell_type", "tf_name", "tg_id", "label"]]
         .rename(columns={
@@ -349,6 +530,14 @@ def to_grn(inputs, probabilities, tissue):
 
 
 def log_auroc(name, grn):
+    """Log the number of edges and the AUROC of a GRN.
+
+    The AUROC is NaN if all labels are the same.
+
+    Args:
+        name (str): Label for the log line.
+        grn (pd.DataFrame): A GRN with ``Label`` and ``Score`` columns.
+    """
     labels = grn["Label"].to_numpy()
     auroc = (
         roc_auc_score(labels, grn["Score"].to_numpy())
@@ -358,7 +547,20 @@ def log_auroc(name, grn):
 
 
 def holdout_grn_paths(run_dir, holdout_specs):
-    """Use <sample>_cross_grn.csv as in the notebook, unless two holdouts share a name."""
+    """Return the output CSV path of each holdout sample's GRN.
+
+    The file name is ``<sample>_cross_grn.csv``, as in the notebook. If two
+    holdout samples have the same sample name, the file name is
+    ``<tissue>__<sample>_cross_grn.csv`` instead.
+
+    Args:
+        run_dir (Path): The model run directory.
+        holdout_specs (list[tuple[str, str]]): The (tissue, sample name) of each
+            holdout sample.
+
+    Returns:
+        dict[tuple[str, str], Path]: Maps (tissue, sample name) to the CSV path.
+    """
     sample_names = [sample for _, sample in holdout_specs]
     paths = {}
     for tissue, sample in holdout_specs:
@@ -368,6 +570,11 @@ def holdout_grn_paths(run_dir, holdout_specs):
 
 
 def main():
+    """Write the test set GRN and the holdout sample GRNs of a model run.
+
+    Skips a GRN if its file exists, unless ``--overwrite`` is set. If the run
+    used ``--keep_slice``, only those slices are predicted.
+    """
     args = parse_args()
     logging.basicConfig(level=logging.INFO, format="%(asctime)s - %(levelname)s - %(message)s")
 

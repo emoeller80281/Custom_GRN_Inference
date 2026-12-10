@@ -14,6 +14,12 @@ Steps, as in the notebook:
      Cached as <results_dir>/all_method_grn_dict_<hash>.pkl (same file as the notebook).
   3. Metrics per (model, sample, cell type, method), and shuffled-score random baselines.
   4. Boxplots, random-baseline boxplots, per-cell-type heatmaps and average-rank plots.
+     Each boxplot figure is split into a main figure (ROC, PRC, Early Precision, Early FPR,
+     Lift at K) and a supplementary figure (Early Recall, Early F1).
+
+To redraw only the boxplots of an earlier run from its saved tables:
+    python TETHER/scripts/model_evaluation/compare_grn_methods.py --replot_boxplots <hash>
+This does not recompute the metrics: the PRC values are those of the saved tables.
 
 The hash covers the samples, cell types, other-method names and model run names, not the GRN
 file contents. Use --force_relabel after regenerating the GRNs of a run with the same name.
@@ -36,7 +42,6 @@ from pathlib import Path
 
 import h5py
 import matplotlib
-matplotlib.use("Agg")
 import matplotlib as mpl
 import matplotlib.font_manager as fm
 import matplotlib.patheffects as pe
@@ -149,6 +154,7 @@ boxplot_metric_labels = {
     "f1": "Early F1",
     "recall": "Early Recall",
     "fpr": "Early FPR",
+    "lift_at_k": "Lift at K",
 }
 
 # Metrics in the random-baseline similarity table
@@ -174,12 +180,24 @@ BASELINE_SIMILARITY_TOLERANCE = 0.075
 RANDOM_BASELINE_STYLE = {"color": "0.35", "linestyle": (0, (4, 2)), "linewidth": 1.5}
 RANDOM_BASELINE_HANDLE = Line2D([0], [0], label="Random baseline", **RANDOM_BASELINE_STYLE)
 
-# Early metrics that the boxplots show as lift over the random baseline (metric / baseline)
-# when a baseline is given. The random baseline is then 1 on these panels.
-LIFT_METRICS = ("precision", "f1", "recall", "fpr")
+# Boxplot panels, in order. The early metrics show their actual values, with the random
+# baseline as a dashed line. "lift_at_k" is early precision / its random baseline: the
+# lift of the top-K edge set. Early recall and early F1 over their baselines give the same
+# ratio (the GT size and K cancel), so one lift panel covers all three.
+# Main figure and supplementary figure:
+MAIN_BOXPLOT_PANELS = ["auroc", "auprc", "precision", "fpr", "lift_at_k"]
+SUPPLEMENTARY_BOXPLOT_PANELS = ["recall", "f1"]
+
+# The PR samples (AUPRC and the PR curves) have this many negatives (False) per positive
+# (True). When the universe has too few negatives, the positives are downsampled until
+# the ratio is reached.
+PR_NEGATIVES_PER_POSITIVE = 10
+
+# Panels where a lower value is better: the methods are sorted lowest first
+LOWER_IS_BETTER_METRICS = ("fpr",)
 
 # Boxplot panels that share one y-axis scale
-SHARED_YLIM_METRICS = ("f1", "recall", "fpr")
+SHARED_YLIM_METRICS = ("f1", "recall")
 
 sample_tissue_map = {
     "E7.5_rep1": "Embryo",
@@ -315,16 +333,21 @@ def generate_edge_universe_from_gt(gt):
 
 
 def sample_auprc_10x_negatives(full_universe, random_state=42):
-    """Keep all positives, sample negatives at 10x the positive count."""
+    """
+    PR_NEGATIVES_PER_POSITIVE sampled negatives per positive. All positives are kept,
+    unless the universe has too few negatives: then the positives are downsampled.
+    """
     positives = full_universe[full_universe["_in_gt"] == 1]
     negatives = full_universe[full_universe["_in_gt"] == 0]
 
-    n_pos = len(positives)
-    n_neg_sample = min(n_pos * 10, len(negatives))
+    n_pos = min(len(positives), len(negatives) // PR_NEGATIVES_PER_POSITIVE)
+    n_neg_sample = n_pos * PR_NEGATIVES_PER_POSITIVE
 
-    if n_pos == 0 or n_neg_sample == 0:
+    if n_pos == 0:
         return full_universe.iloc[0:0].copy()
 
+    if n_pos < len(positives):
+        positives = positives.sample(n=n_pos, replace=False, random_state=random_state)
     neg_sampled = negatives.sample(
         n=n_neg_sample,
         replace=False,
@@ -767,13 +790,22 @@ def _pr_auc_integral(labels, scores):
     return float(area.sum() / n_pos)
 
 
-def _sample_10x_negatives(labels, rng):
-    """Indices of all positives plus 10x as many randomly sampled negatives."""
+def _sample_pr_indices(labels, rng, negatives_per_positive=PR_NEGATIVES_PER_POSITIVE):
+    """
+    Indices of a negatives_per_positive:1 negative:positive sample. All positives are
+    kept, unless there are too few negatives: then the positives are downsampled until
+    the ratio is reached. Empty when there are no positives or fewer negatives than
+    negatives_per_positive.
+    """
     pos_idx = np.flatnonzero(labels == 1)
     neg_idx = np.flatnonzero(labels == 0)
-    if len(pos_idx) == 0 or len(neg_idx) == 0:
+    n_pos = min(len(pos_idx), len(neg_idx) // negatives_per_positive)
+    if n_pos == 0:
         return np.array([], dtype=np.int64)
-    neg_idx = rng.choice(neg_idx, size=min(10 * len(pos_idx), len(neg_idx)), replace=False)
+    # Draw positives only when downsampling, so the rng stream is unchanged otherwise.
+    if n_pos < len(pos_idx):
+        pos_idx = rng.choice(pos_idx, size=n_pos, replace=False)
+    neg_idx = rng.choice(neg_idx, size=n_pos * negatives_per_positive, replace=False)
     return np.r_[pos_idx, neg_idx]
 
 
@@ -810,8 +842,10 @@ def compute_metrics(
         NaN when either class has fewer than ``min_auroc_edges_per_class``
         predicted edges: with 1 or 2 edges per class AUROC can only be
         0, 0.25, 0.5, 0.75 or 1.
-    AUPRC : the complete universe U, with unpredicted pairs scored 0, all
-        positives, and 10x as many sampled negatives. Uses the PRROC integral.
+    AUPRC : the complete universe U, with unpredicted pairs scored 0, and
+        PR_NEGATIVES_PER_POSITIVE (10) sampled negatives per positive. All
+        positives are kept unless U has too few negatives; then the positives are
+        downsampled to reach the ratio. Uses the PRROC integral.
     Random AUPRC : the same, with uniform random scores over U.
 
     With ``return_curve_data=True``, also returns the labels and scores of the
@@ -885,7 +919,8 @@ def compute_metrics(
         auroc = random_auroc = np.nan
 
     # ------------------------------------------------------------------
-    # AUPRC: complete universe, unpredicted pairs scored 0, 1:10 negatives.
+    # AUPRC: complete universe, unpredicted pairs scored 0, 10:1 negatives:positives
+    # (positives downsampled when the universe has too few negatives).
     # ------------------------------------------------------------------
     universe_scores = (
         universe[["Source", "Target", "_in_gt"]]
@@ -894,11 +929,11 @@ def compute_metrics(
     universe_labels = universe_scores["_in_gt"].to_numpy(dtype=int)
     universe_score_values = universe_scores["Score"].fillna(0.0).to_numpy(dtype=float)
 
-    pr_idx = _sample_10x_negatives(universe_labels, rng)
+    pr_idx = _sample_pr_indices(universe_labels, rng)
     pr_labels, pr_scores = universe_labels[pr_idx], universe_score_values[pr_idx]
     auprc = _pr_auc_integral(pr_labels, pr_scores) if len(pr_idx) else np.nan
 
-    random_idx = _sample_10x_negatives(universe_labels, rng)
+    random_idx = _sample_pr_indices(universe_labels, rng)
     random_auprc = (
         _pr_auc_integral(universe_labels[random_idx], rng.random(len(random_idx)))
         if len(random_idx) else np.nan
@@ -1111,8 +1146,8 @@ def compute_random_baseline_metrics(
 
     The method keeps its own predicted edges and its own score values, but the
     scores are shuffled across those edges. compute_metrics then scores each
-    shuffled GRN in the same way as the real GRN, with the same 1:10 negative
-    sample. The baseline is the mean over ``n_shuffles`` shuffles.
+    shuffled GRN in the same way as the real GRN, with the same 10:1
+    negative:positive sample. The baseline is the mean over ``n_shuffles`` shuffles.
 
     This baseline can differ between methods because each method predicts a
     different set of edges:
@@ -1221,17 +1256,18 @@ def _style_xticklabels(ax, originals, method_color_dict,
             tick.set_fontweight("normal")
 
 
-def lift_over_baseline(metric_df, baseline_df, metric):
+def lift_over_baseline(metric_df, baseline_df, metric, out_column=None):
     """
-    One row per (method, sample, cell type) with the metric column replaced by
-    metric / random baseline. Pairs with a zero baseline have no lift and are dropped.
+    One row per (method, sample, cell type) with metric / random baseline in out_column
+    (default: the metric column). Pairs with a zero baseline have no lift and are dropped.
     """
+    out_column = out_column or metric
     keys = ["method_name", "sample_name", "cell_type"]
     merged = metric_df[keys + [metric]].merge(
         baseline_df[keys + [metric]], on=keys, suffixes=("", "_baseline"),
     )
-    merged[metric] = (merged[metric] / merged[f"{metric}_baseline"]).replace([np.inf, -np.inf], np.nan)
-    return merged[keys + [metric]].dropna(subset=[metric])
+    merged[out_column] = (merged[metric] / merged[f"{metric}_baseline"]).replace([np.inf, -np.inf], np.nan)
+    return merged[keys + [out_column]].dropna(subset=[out_column])
 
 
 def plot_selected_box_and_whisker_plots(
@@ -1241,27 +1277,41 @@ def plot_selected_box_and_whisker_plots(
     show_values_above_boxes=True,
     title_suffix_str="",
     baseline_df=None,
+    panels=MAIN_BOXPLOT_PANELS,
+    max_cols=5,
 ):
-    selected_columns = ["auroc", "auprc", "precision", "f1", "recall", "fpr"]
+    """One boxplot panel per metric in panels (MAIN_ or SUPPLEMENTARY_BOXPLOT_PANELS)."""
+    # Lift at K needs a random baseline: the random-baseline figure leaves it out.
+    selected_columns = [
+        column for column in panels
+        if column != "lift_at_k" or baseline_df is not None
+    ]
 
     # Fixed y-limits of the ROC and PRC panels. The early-metric panels scale to their data.
     fixed_ylims = {"auroc": (0, 0.9), "auprc": (0, 0.8)}
 
-    fig, axes = plt.subplots(2, 3, figsize=(16, 10))
+    n_cols = min(max_cols, len(selected_columns))
+    n_rows = math.ceil(len(selected_columns) / n_cols)
+    fig, axes = plt.subplots(n_rows, n_cols, figsize=(5.25 * n_cols, 5 * n_rows), squeeze=False)
+    for ax in axes.flat[len(selected_columns):]:
+        ax.set_visible(False)
 
     for ax, selected_column in zip(axes.flat, selected_columns):
-        plot_df = full_metric_df.dropna(
-            subset=["method_name", selected_column]
-        )
-        show_lift = baseline_df is not None and selected_column in LIFT_METRICS
+        show_lift = selected_column == "lift_at_k"
         if show_lift:
-            plot_df = lift_over_baseline(plot_df, baseline_df, selected_column)
+            plot_df = lift_over_baseline(
+                full_metric_df.dropna(subset=["method_name", "precision"]),
+                baseline_df, "precision", out_column="lift_at_k",
+            )
+        else:
+            plot_df = full_metric_df.dropna(subset=["method_name", selected_column])
 
         # Best method first: highest median, except for FPR, where lower is better.
+        lower_is_better = selected_column in LOWER_IS_BETTER_METRICS
         medians = (
             plot_df.groupby("method_name", observed=True)[selected_column]
             .median()
-            .sort_values(ascending=(selected_column == "fpr"), kind="stable")
+            .sort_values(ascending=lower_is_better, kind="stable")
         )
         method_order = medians.index.tolist()
 
@@ -1308,7 +1358,7 @@ def plot_selected_box_and_whisker_plots(
         # For rank annotations, lower FPR is better.
         ranks = medians.rank(
             method="min",
-            ascending=(selected_column == "fpr"),
+            ascending=lower_is_better,
         ).astype(int)
 
         upper_whiskers = []
@@ -1355,8 +1405,6 @@ def plot_selected_box_and_whisker_plots(
         )
 
         label = boxplot_metric_labels[selected_column]
-        if show_lift:
-            label += " Lift"
         title = f"{label} by Method"
 
         if title_suffix_str:
@@ -1373,18 +1421,18 @@ def plot_selected_box_and_whisker_plots(
             # Lift has no upper bound: scale to the whiskers, and keep the baseline (1) in view.
             ax.set_ylim(0, max(max(upper_whiskers), 1.0) * 1.15)
         else:
-            ymax = plot_df[selected_column].max()
-            ax.set_ylim(
-                0,
-                max(
-                    1.10 if ymax <= 1 else ymax * 1.10,
-                    max(upper_whiskers) * 1.10,
-                ),
-            )
+            # Scale to the whiskers and keep the random-baseline lines in view.
+            ymax = max(upper_whiskers)
+            if baseline_df is not None:
+                baselines = method_baselines(baseline_df, selected_column)
+                baselines = baselines[baselines.index.isin(method_order)]
+                if not baselines.empty:
+                    ymax = max(ymax, baselines.max())
+            ax.set_ylim(0, ymax * 1.15 if ymax > 0 else 1.0)
         ax.grid(False)
 
-    # Early F1, early recall and early FPR share one y-axis scale. The upper limit is the
-    # largest of the three, so no panel cuts off its whiskers.
+    # Early F1 and early recall share one y-axis scale. The upper limit is the larger
+    # of the two, so no panel cuts off its whiskers.
     shared_axes = [
         ax for ax, column in zip(axes.flat, selected_columns)
         if column in SHARED_YLIM_METRICS and ax.has_data()
@@ -1402,6 +1450,71 @@ def plot_selected_box_and_whisker_plots(
             bbox_to_anchor=(0.5, 0.0), frameon=False, fontsize=13,
         )
     return fig
+
+
+def plot_method_boxplots(celltype_metrics_df, all_model_metrics_df, random_baseline_df,
+                         model_names, boxplot_dir):
+    """
+    The combined, per-model and random-baseline boxplot figures. Each one is saved as a
+    main figure (MAIN_BOXPLOT_PANELS) and a supplementary figure (SUPPLEMENTARY_BOXPLOT_PANELS).
+    """
+    figure_sets = {"main": MAIN_BOXPLOT_PANELS, "supplementary": SUPPLEMENTARY_BOXPLOT_PANELS}
+
+    for figure_set, panels in figure_sets.items():
+        fig = plot_selected_box_and_whisker_plots(
+            celltype_metrics_df, method_color_dict, method_display_name_map,
+            baseline_df=random_baseline_df, panels=panels,
+        )
+        save_figure(fig, boxplot_dir / f"{figure_set}_metrics_by_method_boxplot.png")
+
+        for model_name in model_names:
+            fig = plot_selected_box_and_whisker_plots(
+                metrics_for_model(all_model_metrics_df, model_name),
+                method_color_dict,
+                method_display_name_map,
+                baseline_df=baselines_for_model(random_baseline_df, all_model_metrics_df, model_name),
+                panels=panels,
+            )
+            save_figure(fig, boxplot_dir / model_name / f"{model_name}_{figure_set}_boxplot.png")
+
+        fig = plot_selected_box_and_whisker_plots(
+            random_baseline_df, method_color_dict, method_display_name_map,
+            title_suffix_str="(Random Baseline)", panels=panels,
+        )
+        save_figure(fig, boxplot_dir / f"{figure_set}_metrics_random_baseline_by_method_boxplot.png")
+
+
+def combined_metrics(all_model_metrics_df):
+    """The mean-score model and the other methods (rows without a model name)."""
+    return (
+        all_model_metrics_df[all_model_metrics_df["model_name"].isna() | (all_model_metrics_df["model_name"] == MEAN_MODEL)]
+        .drop(columns="model_name")
+        .reset_index(drop=True)
+    )
+
+
+def replot_boxplots(results_dir, hash_key, plot_dir=None):
+    """
+    Redraw the boxplots of an earlier run from its saved tables in results_dir
+    (celltype_metrics_per_model_<hash>.tsv, celltype_random_baselines_<hash>.tsv and
+    method_comparison_<hash>.json). The plots go to the run's plot_dir, unless plot_dir is given.
+    """
+    run_record = json.loads((results_dir / f"method_comparison_{hash_key}.json").read_text())
+    if plot_dir is None:
+        # The run record keeps plot_dir as given, relative to the repository root
+        plot_dir = Path(run_record["plot_dir"])
+        if not plot_dir.is_absolute():
+            plot_dir = PROJECT_DIR.parent / plot_dir
+
+    all_model_metrics_df = pd.read_csv(results_dir / f"celltype_metrics_per_model_{hash_key}.tsv", sep="\t")
+    random_baseline_df = pd.read_csv(results_dir / f"celltype_random_baselines_{hash_key}.tsv", sep="\t")
+    logging.info(f"Replotting hash {hash_key}: {len(all_model_metrics_df)} per-model rows, plots in {plot_dir}")
+
+    setup_font()
+    plot_method_boxplots(
+        combined_metrics(all_model_metrics_df), all_model_metrics_df, random_baseline_df,
+        list(run_record["model_runs"]), plot_dir / "model_vs_other_method_boxplots",
+    )
 
 
 def baselines_for_model(random_baseline_df, all_model_metrics_df, model_name):
@@ -1597,16 +1710,27 @@ def parse_args():
     parser.add_argument("--exclude_samples", nargs="+", default=[], metavar="SAMPLE",
                         help="Samples to leave out of the comparison, by sample name "
                              "(e.g. lung_adult_ENCDO528BHB)")
+    parser.add_argument("--replot_boxplots", metavar="HASH", default=None,
+                        help="Only redraw the boxplots of an earlier run from its tables in --results_dir "
+                             "(method_comparison_<HASH>.json gives the models and plot folder). "
+                             "Skips labeling and metrics.")
     return parser.parse_args()
 
 
 def main():
+    # Set here, not at import, so the notebook keeps its inline backend when it imports this module
+    matplotlib.use("Agg")
     args = parse_args()
     if args.other_method_grn_dir is None:
         args.other_method_grn_dir = OTHER_METHOD_GRN_ROOT / OTHER_METHOD_GRN_DIR_PATTERN.format(species=args.species)
     logging.basicConfig(level=logging.INFO, format="%(asctime)s - %(levelname)s - %(message)s")
     # PDF font subsetting logs every glyph at INFO
     logging.getLogger("fontTools.subset").setLevel(logging.WARNING)
+
+    if args.replot_boxplots:
+        plot_dir = args.plot_dir if args.plot_dir != PLOT_ROOT else None
+        replot_boxplots(args.results_dir, args.replot_boxplots, plot_dir=plot_dir)
+        return
 
     if args.runs is None:
         run_specs = DEFAULT_MODEL_RUNS
@@ -1648,11 +1772,7 @@ def main():
     )
 
     # Combined comparison: the mean-score model and the other methods
-    celltype_metrics_df = (
-        all_model_metrics_df[all_model_metrics_df["model_name"].isna() | (all_model_metrics_df["model_name"] == MEAN_MODEL)]
-        .drop(columns="model_name")
-        .reset_index(drop=True)
-    )
+    celltype_metrics_df = combined_metrics(all_model_metrics_df)
     celltype_metrics_df.to_csv(args.results_dir / f"celltype_metrics_{hash_key}.tsv", sep="\t", index=False)
     all_model_metrics_df.to_csv(args.results_dir / f"celltype_metrics_per_model_{hash_key}.tsv", sep="\t", index=False)
     logging.info(f"Metrics: {len(celltype_metrics_df)} combined rows, {len(all_model_metrics_df)} per-model rows")
@@ -1671,7 +1791,6 @@ def main():
 
     # ---------------- Boxplots ----------------
     setup_font()
-    sample_rename_map = method_display_name_map
 
     # Are the methods' random baselines similar? One row per boxplot metric, with each
     # method's median baseline, the range over the methods, and the similarity result.
@@ -1685,19 +1804,9 @@ def main():
     baseline_similarity_df = baseline_similarity_df.rename(columns=method_display_name_map)
     baseline_similarity_df.to_csv(args.results_dir / f"celltype_random_baseline_similarity_{hash_key}.tsv", sep="\t")
 
-    fig = plot_selected_box_and_whisker_plots(
-        celltype_metrics_df, method_color_dict, sample_rename_map, baseline_df=random_baseline_df,
+    plot_method_boxplots(
+        celltype_metrics_df, all_model_metrics_df, random_baseline_df, list(model_run_dict), boxplot_dir,
     )
-    save_figure(fig, boxplot_dir / "all_metrics_by_method_boxplot.png")
-
-    for model_name in model_run_dict:
-        fig = plot_selected_box_and_whisker_plots(
-            metrics_for_model(all_model_metrics_df, model_name),
-            method_color_dict,
-            sample_rename_map,
-            baseline_df=baselines_for_model(random_baseline_df, all_model_metrics_df, model_name),
-        )
-        save_figure(fig, boxplot_dir / model_name / f"{model_name}_full_boxplot.png")
 
     # ---------------- Random baselines by method ----------------
     # Median random baseline of each metric over each method's (sample, cell type) pairs
@@ -1726,11 +1835,6 @@ def main():
     )
     random_baseline_by_method.to_csv(args.results_dir / f"celltype_random_baseline_by_method_{hash_key}.tsv", sep="\t")
     random_baseline_offset.to_csv(args.results_dir / f"celltype_random_baseline_offset_{hash_key}.tsv", sep="\t")
-
-    fig = plot_selected_box_and_whisker_plots(
-        random_baseline_df, method_color_dict, sample_rename_map, title_suffix_str="(Random Baseline)",
-    )
-    save_figure(fig, boxplot_dir / "all_metrics_random_baseline_by_method_boxplot.png")
 
     # ---------------- Heatmaps and average ranks ----------------
     comparison_metric_df = summarize_by_cell_type(celltype_metrics_df)
