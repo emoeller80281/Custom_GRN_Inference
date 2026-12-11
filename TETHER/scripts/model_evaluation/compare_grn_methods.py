@@ -14,15 +14,18 @@ Steps, as in the notebook:
      Cached as <results_dir>/all_method_grn_dict_<hash>.pkl (same file as the notebook).
   3. Metrics per (model, sample, cell type, method), and shuffled-score random baselines.
   4. Boxplots, random-baseline boxplots, per-cell-type heatmaps and average-rank plots.
-     Each boxplot figure is split into a main figure (ROC, PRC, Early Precision, Early FPR,
-     Lift at K) and a supplementary figure (Early Recall, Early F1).
+     Each boxplot figure is split into a main figure (ROC, PRC, Early FPR ratio, Lift at K)
+     and a supplementary figure (Early Precision, Early Recall, Early F1).
 
 To redraw only the boxplots of an earlier run from its saved tables:
     python TETHER/scripts/model_evaluation/compare_grn_methods.py --replot_boxplots <hash>
 This does not recompute the metrics: the PRC values are those of the saved tables.
 
-The hash covers the samples, cell types, other-method names and model run names, not the GRN
-file contents. Use --force_relabel after regenerating the GRNs of a run with the same name.
+The hash covers the samples, cell types, other-method names, model run names and --grn_suffix,
+not the GRN file contents. Use --force_relabel after regenerating the GRNs of a run with the same name.
+
+--grn_suffix _cells100 reads the GRNs that generate_grns_from_model.py --max_cells_per_pair 100
+wrote (test_set_grn_cells100.csv, <sample>_cross_grn_cells100.csv).
 
 Example (from the repository root, on a compute node):
     python TETHER/scripts/model_evaluation/compare_grn_methods.py \\
@@ -155,7 +158,12 @@ boxplot_metric_labels = {
     "recall": "Early Recall",
     "fpr": "Early FPR",
     "lift_at_k": "Lift at K",
+    "fpr_ratio": "Early FPR Ratio",
 }
+
+# Panels that show a metric over its random baseline: panel -> metric. The ratio is
+# taken per (method, sample, cell type), so 1 is the random baseline.
+RATIO_PANELS = {"lift_at_k": "precision", "fpr_ratio": "fpr"}
 
 # Metrics in the random-baseline similarity table
 BOXPLOT_METRICS = [
@@ -183,10 +191,12 @@ RANDOM_BASELINE_HANDLE = Line2D([0], [0], label="Random baseline", **RANDOM_BASE
 # Boxplot panels, in order. The early metrics show their actual values, with the random
 # baseline as a dashed line. "lift_at_k" is early precision / its random baseline: the
 # lift of the top-K edge set. Early recall and early F1 over their baselines give the same
-# ratio (the GT size and K cancel), so one lift panel covers all three.
+# ratio (the GT size and K cancel), so one lift panel covers all three. "fpr_ratio" is
+# early FPR / its random baseline: below 1, the top-K set holds fewer false edges than
+# a random ranking.
 # Main figure and supplementary figure:
-MAIN_BOXPLOT_PANELS = ["auroc", "auprc", "precision", "fpr", "lift_at_k"]
-SUPPLEMENTARY_BOXPLOT_PANELS = ["recall", "f1"]
+MAIN_BOXPLOT_PANELS = ["auroc", "auprc", "fpr_ratio", "lift_at_k"]
+SUPPLEMENTARY_BOXPLOT_PANELS = ["precision", "recall", "f1"]
 
 # The PR samples (AUPRC and the PR curves) have this many negatives (False) per positive
 # (True). When the universe has too few negatives, the positives are downsampled until
@@ -194,7 +204,7 @@ SUPPLEMENTARY_BOXPLOT_PANELS = ["recall", "f1"]
 PR_NEGATIVES_PER_POSITIVE = 10
 
 # Panels where a lower value is better: the methods are sorted lowest first
-LOWER_IS_BETTER_METRICS = ("fpr",)
+LOWER_IS_BETTER_METRICS = ("fpr", "fpr_ratio")
 
 # Boxplot panels that share one y-axis scale
 SHARED_YLIM_METRICS = ("f1", "recall")
@@ -389,7 +399,7 @@ def label_grn_with_universe(grn, universe, missing_score=np.nan):
     return labeled
 
 
-def generate_hash_key(sample_celltype_df, other_method_names, model_run_dict):
+def generate_hash_key(sample_celltype_df, other_method_names, model_run_dict, grn_suffix=""):
     # Create a hash of the sample, cell type, and method lists
     rows = [
         {
@@ -411,6 +421,9 @@ def generate_hash_key(sample_celltype_df, other_method_names, model_run_dict):
         # one file per cell type name for every tissue).
         "gt_index": "per_tissue",
     }
+    # Only in the hash when set, so the runs without a suffix keep their hashes.
+    if grn_suffix:
+        payload["grn_suffix"] = grn_suffix
 
     canonical = json.dumps(payload, sort_keys=True, separators=(",", ":"))
     hash_key = hashlib.sha256(canonical.encode("utf-8")).hexdigest()[:8]
@@ -485,7 +498,7 @@ def label_one_celltype(sample_name, tissue, celltype, sample_genes, model_grns,
     return sample_name, celltype, celltype_gt, celltype_results, messages
 
 
-def load_grns_from_model_run(model_checkpoint, uid_of):
+def load_grns_from_model_run(model_checkpoint, uid_of, grn_suffix=""):
     # Use the GRNs written by generate_grns_from_model.py: the test set GRN of the
     # training samples, and one cross GRN for each holdout sample of the run.
     # uid_of maps (tissue, sample) to the unique SampleID used here.
@@ -499,9 +512,9 @@ def load_grns_from_model_run(model_checkpoint, uid_of):
     holdout_specs = [
         tuple(spec.split(":", 1)) for spec in run_config.get("holdout_sample", [])
     ]
-    holdout_grn_files = holdout_grn_paths(model_run_dir, holdout_specs)
+    holdout_grn_files = holdout_grn_paths(model_run_dir, holdout_specs, grn_suffix)
 
-    test_set_grn_file = model_run_dir / "test_set_grn.csv"
+    test_set_grn_file = model_run_dir / f"test_set_grn{grn_suffix}.csv"
     missing_grn_files = [
         path for path in [test_set_grn_file, *holdout_grn_files.values()] if not path.is_file()
     ]
@@ -593,7 +606,7 @@ def resolve_runs(run_specs):
 
 def label_method_grns(model_run_dict, sample_sources, uid_of, species, results_dir,
                       other_method_grn_dir, n_jobs, force_relabel=False, exclude_celltypes=(),
-                      exclude_samples=()):
+                      exclude_samples=(), grn_suffix=""):
     """
     Labeled GRN of every model and method per (sample, cell type), and the cell-type
     ground truths, cached under results_dir. Returns (method_grn_dict, celltype_gt_dict, hash_key).
@@ -606,7 +619,7 @@ def label_method_grns(model_run_dict, sample_sources, uid_of, species, results_d
     model_cross_grn_list = []
     for model_name, run_name in model_run_dict.items():
         model_checkpoint = CHKPT_DIR / "celltype_tf_tg" / run_name / "checkpoints" / "last.ckpt"
-        model_self_grn, model_cross_grn = load_grns_from_model_run(model_checkpoint, uid_of)
+        model_self_grn, model_cross_grn = load_grns_from_model_run(model_checkpoint, uid_of, grn_suffix)
 
         model_self_grn["ModelName"] = model_name
         model_cross_grn["ModelName"] = model_name
@@ -662,7 +675,7 @@ def label_method_grns(model_run_dict, sample_sources, uid_of, species, results_d
         for path in species_gt_dir.rglob("*_ground_truth.parquet")
     }
 
-    hash_key = generate_hash_key(sample_celltype_df, other_method_names, model_run_dict)
+    hash_key = generate_hash_key(sample_celltype_df, other_method_names, model_run_dict, grn_suffix)
 
     # Cache the method GRN dictionary and cell type ground truth dictionary in the
     # results directory. This allows for caching dictionaries with multiple models.
@@ -1281,10 +1294,10 @@ def plot_selected_box_and_whisker_plots(
     max_cols=5,
 ):
     """One boxplot panel per metric in panels (MAIN_ or SUPPLEMENTARY_BOXPLOT_PANELS)."""
-    # Lift at K needs a random baseline: the random-baseline figure leaves it out.
+    # Ratio panels need a random baseline: the random-baseline figure leaves them out.
     selected_columns = [
         column for column in panels
-        if column != "lift_at_k" or baseline_df is not None
+        if column not in RATIO_PANELS or baseline_df is not None
     ]
 
     # Fixed y-limits of the ROC and PRC panels. The early-metric panels scale to their data.
@@ -1297,11 +1310,12 @@ def plot_selected_box_and_whisker_plots(
         ax.set_visible(False)
 
     for ax, selected_column in zip(axes.flat, selected_columns):
-        show_lift = selected_column == "lift_at_k"
+        show_lift = selected_column in RATIO_PANELS
         if show_lift:
+            base_metric = RATIO_PANELS[selected_column]
             plot_df = lift_over_baseline(
-                full_metric_df.dropna(subset=["method_name", "precision"]),
-                baseline_df, "precision", out_column="lift_at_k",
+                full_metric_df.dropna(subset=["method_name", base_metric]),
+                baseline_df, base_metric, out_column=selected_column,
             )
         else:
             plot_df = full_metric_df.dropna(subset=["method_name", selected_column])
@@ -1418,7 +1432,7 @@ def plot_selected_box_and_whisker_plots(
         if selected_column in fixed_ylims:
             ax.set_ylim(*fixed_ylims[selected_column])
         elif show_lift:
-            # Lift has no upper bound: scale to the whiskers, and keep the baseline (1) in view.
+            # A ratio has no upper bound: scale to the whiskers, and keep the baseline (1) in view.
             ax.set_ylim(0, max(max(upper_whiskers), 1.0) * 1.15)
         else:
             # Scale to the whiskers and keep the random-baseline lines in view.
@@ -1710,6 +1724,9 @@ def parse_args():
     parser.add_argument("--exclude_samples", nargs="+", default=[], metavar="SAMPLE",
                         help="Samples to leave out of the comparison, by sample name "
                              "(e.g. lung_adult_ENCDO528BHB)")
+    parser.add_argument("--grn_suffix", default="",
+                        help="Read test_set_grn<suffix>.csv and <sample>_cross_grn<suffix>.csv, e.g. "
+                             "_cells100 for the GRNs of generate_grns_from_model.py --max_cells_per_pair 100")
     parser.add_argument("--replot_boxplots", metavar="HASH", default=None,
                         help="Only redraw the boxplots of an earlier run from its tables in --results_dir "
                              "(method_comparison_<HASH>.json gives the models and plot folder). "
@@ -1751,6 +1768,7 @@ def main():
         model_run_dict, sample_sources, uid_of, args.species, args.results_dir,
         args.other_method_grn_dir, args.n_jobs, force_relabel=args.force_relabel,
         exclude_celltypes=args.exclude_celltypes, exclude_samples=args.exclude_samples,
+        grn_suffix=args.grn_suffix,
     )
     logging.info(f"Run hash: {hash_key}")
 
@@ -1880,6 +1898,7 @@ def main():
         "other_method_grn_dir": str(args.other_method_grn_dir),
         "exclude_celltypes": sorted(args.exclude_celltypes),
         "exclude_samples": sorted(args.exclude_samples),
+        "grn_suffix": args.grn_suffix,
         "top_fraction": args.top_fraction,
         "n_random_shuffles": args.n_random_shuffles,
         "min_auroc_edges": args.min_auroc_edges,

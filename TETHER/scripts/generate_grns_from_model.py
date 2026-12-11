@@ -8,6 +8,10 @@ Writes the same files as celltype_model_evaluation.ipynb into the model run dire
 
 Each GRN has the columns SampleID, CellType, Source, Target, Score, Label.
 
+With --max_cells_per_pair N (a bag size other than the run's), the file names end in
+_cells<N> (test_set_grn_cells100.csv, <sample>_cross_grn_cells100.csv), so the GRNs of
+the run's own bag size stay. compare_grn_methods.py --grn_suffix _cells<N> reads them.
+
 The edges and binding scores come from the run's prepared caches. This script only
 reads those caches. It does not call prepare_data, because a manifest mismatch makes
 prepare_data rebuild the cache, and the per-sample caches are shared between runs.
@@ -82,6 +86,12 @@ def parse_args():
     parser.add_argument("--batch_size", type=int, help="Default: the run's batch size")
     parser.add_argument("--num_workers", type=int, help="Default: the run's num_workers")
     parser.add_argument("--overwrite", action="store_true", help="Regenerate existing GRNs")
+    parser.add_argument(
+        "--max_cells_per_pair", type=int,
+        help="Cells in each edge's bag. Default: the run's max_cells_per_pair. Another value "
+             "adds _cells<N> to the GRN file names. Without --batch_size, the batch size is "
+             "scaled to keep batch_size x cells the same as in the run (GPU memory).",
+    )
     args = parser.parse_args()
 
     run_dir = Path(args.run_dir)
@@ -546,17 +556,18 @@ def log_auroc(name, grn):
     logging.info(f"{name}: {len(grn):,} edges, AUROC={auroc:.4f}")
 
 
-def holdout_grn_paths(run_dir, holdout_specs):
+def holdout_grn_paths(run_dir, holdout_specs, suffix=""):
     """Return the output CSV path of each holdout sample's GRN.
 
-    The file name is ``<sample>_cross_grn.csv``, as in the notebook. If two
+    The file name is ``<sample>_cross_grn<suffix>.csv``, as in the notebook. If two
     holdout samples have the same sample name, the file name is
-    ``<tissue>__<sample>_cross_grn.csv`` instead.
+    ``<tissue>__<sample>_cross_grn<suffix>.csv`` instead.
 
     Args:
         run_dir (Path): The model run directory.
         holdout_specs (list[tuple[str, str]]): The (tissue, sample name) of each
             holdout sample.
+        suffix (str): Added to the file name, e.g. ``_cells100`` (see grn_suffix).
 
     Returns:
         dict[tuple[str, str], Path]: Maps (tissue, sample name) to the CSV path.
@@ -565,8 +576,15 @@ def holdout_grn_paths(run_dir, holdout_specs):
     paths = {}
     for tissue, sample in holdout_specs:
         stem = sample if sample_names.count(sample) == 1 else f"{tissue}__{sample}"
-        paths[(tissue, sample)] = run_dir / f"{stem}_cross_grn.csv"
+        paths[(tissue, sample)] = run_dir / f"{stem}_cross_grn{suffix}.csv"
     return paths
+
+
+def grn_suffix(run_config, max_cells_per_pair):
+    """``_cells<N>`` for a bag size other than the run's, else an empty string."""
+    if max_cells_per_pair is None or max_cells_per_pair == run_config["max_cells_per_pair"]:
+        return ""
+    return f"_cells{max_cells_per_pair}"
 
 
 def main():
@@ -599,8 +617,19 @@ def main():
     if args.holdout_celltypes_only and not holdout_celltypes:
         raise ValueError("--holdout_celltypes_only: the run did not hold out any cell types")
 
-    test_grn_path = run_dir / "test_set_grn.csv"
-    holdout_paths = holdout_grn_paths(run_dir, holdout_specs)
+    suffix = grn_suffix(run_config, args.max_cells_per_pair)
+    if suffix:
+        run_cells = run_config["max_cells_per_pair"]
+        if not args.batch_size:
+            args.batch_size = max(1, run_config["batch_size"] * run_cells // args.max_cells_per_pair)
+        logging.info(
+            f"Cells per bag: {args.max_cells_per_pair} (run used {run_cells}), "
+            f"batch size {args.batch_size}, GRN file suffix {suffix}"
+        )
+        run_config = {**run_config, "max_cells_per_pair": args.max_cells_per_pair}
+
+    test_grn_path = run_dir / f"test_set_grn{suffix}.csv"
+    holdout_paths = holdout_grn_paths(run_dir, holdout_specs, suffix)
 
     make_test_grn = args.overwrite or not test_grn_path.is_file()
     pending_holdouts = [
