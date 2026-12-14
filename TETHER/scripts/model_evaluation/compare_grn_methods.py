@@ -76,15 +76,17 @@ TFTG_MODEL_METHODS = {SELF_MODEL_METHOD, CROSS_MODEL_METHOD}
 # Model name of the GRN with the mean edge score over all models in the run list
 MEAN_MODEL = "mean"
 
-# Holdout models trained 2026-10-22 with TF-DNA model mm10_3925194_epoch_21. Entries can be
-# glob patterns, because a run name ends in its start time.
+# mm10 tissue-holdout models trained 2026-12-14 (03e SLICE_SET=mm10_distinct_tissue, RUN_SUFFIX=_tw05;
+# TF-DNA model mm10_3928135_epoch_19; 250,000 edges per epoch, tissue weight size^0.5). Entries can
+# be glob patterns, because a run name ends in its start time. Earlier defaults: the 2026-10-22
+# models celltype_joint_3926071_* ... celltype_joint_3926076_* (no liver, mESC, brain, skin, kidney, HSC).
 DEFAULT_MODEL_RUNS = {
-    "no_liver": "celltype_joint_3926071_20261022_211905_753626",
-    "no_mesc": "celltype_joint_3926072_20261022_211905_753629",
-    "no_brain": "celltype_joint_3926073_20261022_211905_757179",
-    "no_skin": "celltype_joint_3926074_20261022_211905_757180",
-    "no_kidney": "celltype_joint_3926075_20261022_211905_757182",
-    "no_hsc": "celltype_joint_3926076_20261022_211905_757180",
+    "no_liver": "celltype_no_liver_tw05_*",
+    "no_kidney": "celltype_no_kidney_tw05_*",
+    "no_skin": "celltype_no_skin_tw05_*",
+    "no_brain": "celltype_no_brain_tw05_*",
+    "no_hsc": "celltype_no_hsc_tw05_*",
+    "no_mesc": "celltype_no_mesc_tw05_*",
 }
 
 method_display_name_map = {

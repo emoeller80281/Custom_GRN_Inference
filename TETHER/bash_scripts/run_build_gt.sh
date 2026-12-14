@@ -15,8 +15,8 @@
 #   <ORGANISM>/<CELL_TYPE>/             <slice>_ground_truth.parquet
 #   reports/gt_breadth_<ORGANISM>_<CELL_TYPE>.tsv
 # CELL_TYPE is the dataset prefix of <CELL_TYPE>_cell_type_map.tsv in GT_DIR/<ORGANISM>_cell_type_maps/.
-# If GT_DIR/<ORGANISM>_cell_type_maps/<ORGANISM>_excluded_experiments.tsv exists (hg38 has one, mm10
-# does not), the per-experiment filter is on: the listed experiments are dropped from every source,
+# If GT_DIR/<ORGANISM>_cell_type_maps/<ORGANISM>_excluded_experiments.tsv exists (hg38 and, since
+# 2026-12-11, mm10 have one), the per-experiment filter is on: the listed experiments are dropped from every source,
 # and rows disabled only because of them are fetched and used (experiment_filter.py).
 
 set -eo pipefail

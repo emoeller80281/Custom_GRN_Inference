@@ -127,7 +127,10 @@ def cell_type_cache_dir(cell_type_name: str, species_name: str | None = None) ->
 
 
 # TF-DNA model checkpoints for the different cell types
-mm10_tf_dna_path = CHKPT_DIR / "new_tf_dna_models" / "mm10_3831017_epoch_12.ckpt"
+# mm10: run 3928135 epoch 19 since 2026-12-14 (was new_tf_dna_models/mm10_3831017_epoch_12.ckpt). The
+# original path, not the new_tf_dna_models copy: the TF-TG cache key holds the resolved checkpoint path,
+# and the 03c/03d/03e launchers pass this one.
+mm10_tf_dna_path = CHKPT_DIR / "tf_dna_mm10_3928135" / "epoch_19.ckpt"
 hg38_tf_dna_path = CHKPT_DIR / "new_tf_dna_models" / "hg38_3930720_epoch_18.ckpt"
 
 tf_dna_model_checkpoints = {

@@ -197,10 +197,21 @@ if [ -n "${SLICE_SET:-}" ]; then
         [[ " ${DATASETS[*]} " == *" $sample "* ]] || DATASETS+=("$sample")
     done < "$SLICE_FILE"
     echo "SLICE_SET ${SLICE_SET}: $((${#KEEP_ARGS[@]} / 2)) slices in ${#DATASETS[@]} samples"
+    # slice_sets/<name>.groups.tsv (TISSUE:SAMPLE<TAB>GROUP), if present, gives each sample a --sample_group
+    # (the training script applies --sample_weight_power to the group sizes).
+    GROUP_FILE="$PROJECT_DIR/bash_scripts/slice_sets/${SLICE_SET}.groups.tsv"
+    if [ -f "$GROUP_FILE" ]; then
+        while IFS=$'\t' read -r source group || [ -n "$source" ]; do
+            source="${source%%#*}"
+            [ -z "$source" ] && continue
+            KEEP_ARGS+=(--sample_group "${source}=${group}")
+        done < "$GROUP_FILE"
+        echo "Sample groups from ${GROUP_FILE}"
+    fi
 fi
 
 # HOLDOUT_BY_TASK=1: array task N holds out entry N of HOLDOUTS ("name|TISSUE:SAMPLE [TISSUE:SAMPLE ...]")
-# and names the run no_<name>.
+# and names the run no_<name><RUN_SUFFIX> (RUN_SUFFIX is empty by default, e.g. RUN_SUFFIX=_sw05).
 if [ "${HOLDOUT_BY_TASK:-0}" = "1" ]; then
     if [ "${#HOLDOUTS[@]}" -eq 0 ]; then
         echo "ERROR: HOLDOUT_BY_TASK=1 needs HG38_SET=distinct_gt (hg38) or SLICE_SET (mm10)" >&2
@@ -216,7 +227,7 @@ if [ "${HOLDOUT_BY_TASK:-0}" = "1" ]; then
     for spec in ${entry#*|}; do
         HOLDOUT_ARGS+=(--holdout_sample "$spec")
     done
-    RUN_NAME="no_${entry%%|*}"
+    RUN_NAME="no_${entry%%|*}${RUN_SUFFIX:-}"
     echo "Holdout task ${TASK_ID}: ${HOLDOUT_ARGS[*]} --run_name ${RUN_NAME}"
 fi
 DATASET_ARGS=()

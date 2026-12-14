@@ -9,12 +9,12 @@
 #SBATCH --ntasks-per-node=1
 #SBATCH --cpus-per-task=24
 #SBATCH --mem=128G
-#SBATCH --array=0-5
+#SBATCH --array=0-6
 
 # Writes test_set_grn.csv and one <sample>_cross_grn.csv per holdout sample into
 # the model run directory. GRNs that already exist are skipped.
 # Submit from the repository root (which contains LOGS):
-#   sbatch TETHER/scripts/run_generate_grns_from_model.sh [extra args]
+#   sbatch TETHER/bash_scripts/run_generate_grns_from_model.sh [extra args]
 # Extra arguments go to generate_grns_from_model.py, for example:
 #   --checkpoint epoch-006.ckpt  --holdout_celltypes_only  --overwrite  --num_workers 8
 set -eo pipefail
@@ -25,17 +25,21 @@ cd "$PROJECT_DIR"
 
 conda activate my_env
 
-# No liver, mESC, brain, skin, kidney, HSC. Entries can be glob patterns, because a run
-# name ends in its start time. Retrained 2026-10-27 with TF-DNA model mm10_3928135_epoch_19
-# (overlap-filtered negatives, merged positives, RC augmentation, cosine LR).
+# Full model, then no liver, kidney, skin, brain, HSC, mESC. Entries can be glob patterns, because
+# a run name ends in its start time. mm10_distinct_tissue models of 2026-12-14 (TF-DNA model
+# mm10_3928135_epoch_19; 74 slices; 250,000 edges per epoch, tissue weight size^0.5; jobs 4065270-71).
+# For GRNs with 100 cells per edge, add --max_cells_per_pair 100 (files end in _cells100).
 EXPERIMENT_LIST=(
-    "celltype_joint_3928252_*"
-    "celltype_joint_3928253_*"
-    "celltype_joint_3928254_*"
-    "celltype_joint_3928255_*"
-    "celltype_joint_3928256_*"
-    "celltype_joint_3928257_*"
+    "celltype_mm10_distinct_tissue_tw05_*"
+    "celltype_no_liver_tw05_*"
+    "celltype_no_kidney_tw05_*"
+    "celltype_no_skin_tw05_*"
+    "celltype_no_brain_tw05_*"
+    "celltype_no_hsc_tw05_*"
+    "celltype_no_mesc_tw05_*"
 )
+# 2026-10-27 models (TF-DNA model mm10_3928135_epoch_19; no liver, mESC, brain, skin, kidney, HSC):
+#   celltype_joint_3928252_* ... celltype_joint_3928257_*
 # 2026-10-22 models (TF-DNA model mm10_3925194_epoch_21):
 #   celltype_joint_3926071_* ... celltype_joint_3926076_* (same order)
 # 2026-10-02 models (TF-DNA model mm10_3831017_epoch_12):

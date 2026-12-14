@@ -114,7 +114,28 @@ def parse_args(argv=None):
     parser.add_argument(
         "--train_edges_per_sample", type=int, default=None,
         help="With --balance_samples, edges drawn from each source sample per "
-             "epoch (default: size of the smallest training sample)",
+             "epoch (default: size of the smallest training sample). Not with "
+             "--train_edges_per_epoch",
+    )
+    parser.add_argument(
+        "--train_edges_per_epoch", type=int, default=None,
+        help="With --balance_samples, a fixed number of training edges per epoch, independent "
+             "of the smallest sample (default: --train_edges_per_sample x number of samples). "
+             "Patience and decay are counted in epochs, so a fixed epoch length keeps them the "
+             "same number of steps for every holdout",
+    )
+    parser.add_argument(
+        "--sample_weight_power", type=float, default=0.0,
+        help="With --balance_samples, draw sample s with probability proportional to "
+             "size_s ** power: 0 = equal share per sample (default), 1 = equal share per edge, "
+             "0.5 = between (small samples repeated less often). With --sample_group, the "
+             "power applies to the group sizes instead",
+    )
+    parser.add_argument(
+        "--sample_group", action="append", default=[], metavar="TISSUE:SAMPLE=GROUP",
+        help="Repeat to put training samples in groups (e.g. the holdout tissue). Each group "
+             "gets a share ~ (group edges) ** --sample_weight_power, and inside a group each "
+             "sample gets a share ~ its edges. A sample without a group is its own group",
     )
     parser.add_argument(
         "--scaler_edges_per_sample", type=int, default=100000,
@@ -201,6 +222,17 @@ def parse_args(argv=None):
         parser.error(f"--warmup_epochs must be in [0, --epochs) for --lr_schedule {args.lr_schedule}")
     if args.decay_patience <= 0 or args.decay_epochs <= 0 or args.decay_min_delta < 0:
         parser.error("--decay_patience and --decay_epochs must be positive, --decay_min_delta nonnegative")
+    if args.train_edges_per_sample is not None and args.train_edges_per_epoch is not None:
+        parser.error("give --train_edges_per_sample or --train_edges_per_epoch, not both")
+    if args.sample_weight_power < 0:
+        parser.error("--sample_weight_power must be nonnegative")
+    sample_groups = {}
+    for spec in args.sample_group:
+        source, sep, group = spec.partition("=")
+        if not sep or source.count(":") != 1 or not group:
+            parser.error(f"--sample_group must be TISSUE:SAMPLE=GROUP, got {spec!r}")
+        sample_groups[source] = group
+    args.sample_group_map = sample_groups
 
     # Every DDP rank runs this script; they must agree on the run directory, so the launcher
     # sets one stamp for all of them (03d exports TETHER_RUN_STAMP before srun).
@@ -580,11 +612,13 @@ class ContiguousShardSampler(Sampler):
         return iter(range(self.start, self.stop))
 
 
-def make_sample_balanced_sampler(datasets, seed, edges_per_sample=None):
-    """Give every source sample equal expected probability during joint training."""
+def make_sample_balanced_sampler(datasets, seed, edges_per_sample=None, edges_per_epoch=None,
+                                 weight_power=0.0, groups=None):
+    """Draw source samples (or groups of them) with probability ~ size ** weight_power."""
     if len(datasets) < 2:
         return None
-    return SampleBalancedSampler(datasets, seed, edges_per_sample)
+    return SampleBalancedSampler(datasets, seed, edges_per_sample, edges_per_epoch, weight_power,
+                                 groups)
 
 
 def link_sample_cache(cache_dir, tissue, sample_name, sample_dir):
@@ -930,9 +964,23 @@ def main(argv=None, extra_callbacks=()):
     config["input_scaler_path"] = str(scaler_path)
 
     _atomic_write_json(args.output_dir / "run_config.json", config)
+    # One group label per training part (scaler_train_sources follows dataset_parts["train"]).
+    train_groups = [args.sample_group_map.get(src, src) for src in scaler_train_sources]
+    if args.sample_group_map:
+        ungrouped = [src for src in scaler_train_sources if src not in args.sample_group_map]
+        unused = sorted(set(args.sample_group_map) - set(scaler_train_sources))
+        if ungrouped:
+            logging.warning("No --sample_group for %s; each is its own group", ungrouped)
+        if unused:
+            logging.info("--sample_group samples not in training (held out?): %s", unused)
+        for group in dict.fromkeys(train_groups):
+            logging.info("Sample group %s: %s", group,
+                         [src for src, g in zip(scaler_train_sources, train_groups) if g == group])
     train_sampler = (
         make_sample_balanced_sampler(
-            dataset_parts["train"], args.seed, args.train_edges_per_sample
+            dataset_parts["train"], args.seed, args.train_edges_per_sample,
+            args.train_edges_per_epoch, args.sample_weight_power,
+            train_groups if args.sample_group_map else None,
         )
         if args.balance_samples else None
     )

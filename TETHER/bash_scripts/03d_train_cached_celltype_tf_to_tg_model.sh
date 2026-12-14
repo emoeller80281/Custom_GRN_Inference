@@ -162,6 +162,17 @@ if [ -n "${SLICE_SET:-}" ]; then
         [[ " ${DATASETS[*]} " == *" $sample "* ]] || DATASETS+=("$sample")
     done < "$SLICE_FILE"
     echo "SLICE_SET ${SLICE_SET}: $((${#KEEP_ARGS[@]} / 2)) slices in ${#DATASETS[@]} samples"
+    # slice_sets/<name>.groups.tsv (TISSUE:SAMPLE<TAB>GROUP), if present, gives each sample a --sample_group
+    # (the training script applies --sample_weight_power to the group sizes).
+    GROUP_FILE="$PROJECT_DIR/bash_scripts/slice_sets/${SLICE_SET}.groups.tsv"
+    if [ -f "$GROUP_FILE" ]; then
+        while IFS=$'\t' read -r source group || [ -n "$source" ]; do
+            source="${source%%#*}"
+            [ -z "$source" ] && continue
+            KEEP_ARGS+=(--sample_group "${source}=${group}")
+        done < "$GROUP_FILE"
+        echo "Sample groups from ${GROUP_FILE}"
+    fi
 fi
 # DATASETS_OVERRIDE (space-separated "dataset:sample" entries) replaces the list above, e.g. for a
 # control run on a subset. Set it in the submitting shell and keep ALL in --export:

@@ -107,36 +107,80 @@ class LengthGroupedBatchSampler(Sampler):
 
 
 class SampleBalancedSampler(Sampler):
-    """Draw a source sample uniformly, then an edge uniformly inside it.
+    """Draw a source sample, then an edge uniformly inside it (with replacement).
 
-    Same distribution as a WeightedRandomSampler with 1/len(dataset) weights,
-    but avoids torch.multinomial, which caps at 2^24 categories.
+    Without groups, sample s is drawn with probability proportional to
+    size_s ** weight_power: 0 (default) gives every sample the same share, 1 gives every
+    edge the same share (no balancing), and 0.5 is between the two. With weight_power 0,
+    every edge of a small sample is drawn many more times than an edge of a large sample
+    (for example 125x for the mm10 distinct-tissue set), which can let the model
+    memorize it.
+
+    With groups (one label per dataset, e.g. the tissue), the power applies to the group
+    sizes instead: group g gets a share proportional to (sum of its sample sizes) **
+    weight_power, and inside a group each sample gets a share proportional to its size,
+    so all edges of one group are drawn equally often. Without groups every sample is its
+    own group, which gives the per-sample rule above.
+
+    The epoch length is edges_per_epoch if given, else edges_per_sample x the number of
+    samples, where edges_per_sample defaults to the size of the smallest sample. That
+    default ties the epoch length (and so the validation interval, which sets the
+    patience and decay length in steps) to the smallest sample: holding out the
+    smallest sample can make epochs 10x longer. Give edges_per_epoch to fix it.
+
+    Avoids torch.multinomial over edges, which caps at 2^24 categories; the multinomial
+    below is over samples only.
     """
 
-    def __init__(self, datasets, seed, edges_per_sample=None):
+    def __init__(self, datasets, seed, edges_per_sample=None, edges_per_epoch=None,
+                 weight_power=0.0, groups=None):
         # Get the size of each sample's dataset
         self.sizes = torch.tensor([len(d) for d in datasets], dtype=torch.long)
-        
+        if groups is None:
+            groups = list(range(len(datasets)))
+        if len(groups) != len(datasets):
+            raise ValueError(f"{len(groups)} groups for {len(datasets)} datasets")
+
         # Stores where each dataset starts in the concatenated dataset
         self.offsets = torch.cumsum(self.sizes, 0) - self.sizes
-        
-        # Specify number of edges to draw per sample (default is the size of the smallest sample)
-        if edges_per_sample is None:
-            edges_per_sample = int(self.sizes.min())
-        if edges_per_sample <= 0:
-            raise ValueError(f"edges_per_sample must be positive, got {edges_per_sample}")
-        
-        # Total number of samples to draw (each sample contributes edges_per_sample edges)
-        self.balanced_edges_per_sample = edges_per_sample * len(self.sizes)
-        
+
+        if edges_per_sample is not None and edges_per_epoch is not None:
+            raise ValueError("give edges_per_sample or edges_per_epoch, not both")
+        if edges_per_epoch is None:
+            # Old default: the size of the smallest sample, from every sample
+            if edges_per_sample is None:
+                edges_per_sample = int(self.sizes.min())
+            if edges_per_sample <= 0:
+                raise ValueError(f"edges_per_sample must be positive, got {edges_per_sample}")
+            edges_per_epoch = edges_per_sample * len(self.sizes)
+        if edges_per_epoch <= 0:
+            raise ValueError(f"edges_per_epoch must be positive, got {edges_per_epoch}")
+        if weight_power < 0:
+            raise ValueError(f"weight_power must be nonnegative, got {weight_power}")
+
+        # Total number of edges to draw per epoch
+        self.balanced_edges_per_sample = int(edges_per_epoch)
+        self.weight_power = float(weight_power)
+        # Group share ~ group_size ** power; inside a group, share ~ sample size
+        group_ids = {g: i for i, g in enumerate(dict.fromkeys(groups))}
+        group_index = torch.tensor([group_ids[g] for g in groups], dtype=torch.long)
+        group_sizes = torch.zeros(len(group_ids), dtype=torch.double).index_add_(
+            0, group_index, self.sizes.double())
+        group_probs = group_sizes ** self.weight_power
+        group_probs = group_probs / group_probs.sum()
+        self.sample_probs = group_probs[group_index] * self.sizes.double() / group_sizes[group_index]
+        self.n_groups = len(group_ids)
+
         # Generator advances to draw different batches each epoch, but is seeded so
         # that multiple runs will draw the same samples if they use the same seed.
         self.generator = torch.Generator().manual_seed(seed)
+        expected = self.sample_probs * self.balanced_edges_per_sample
         logging.info(
-            "Sample-balanced epoch: %s edges from each of %d samples = %s per epoch "
-            "(%s training edges in total)",
-            f"{edges_per_sample:,}", len(self.sizes),
-            f"{self.balanced_edges_per_sample:,}", f"{int(self.sizes.sum()):,}",
+            "Sample-balanced epoch: %s edges per epoch from %d samples in %d groups, group "
+            "weight size^%g (%s-%s edges per sample per epoch; %s training edges in total)",
+            f"{self.balanced_edges_per_sample:,}", len(self.sizes), self.n_groups,
+            self.weight_power,
+            f"{int(expected.min()):,}", f"{int(expected.max()):,}", f"{int(self.sizes.sum()):,}",
         )
 
     def __len__(self):
@@ -148,11 +192,18 @@ class SampleBalancedSampler(Sampler):
         Yield edge indices of the concatenated dataset, sampled uniformly from each sample.
         """
         # Randomly select a sample for each edge
-        random_sample_num = torch.randint(
-            low=0, high=len(self.sizes),            # Available sample indices to draw from
-            size=(self.balanced_edges_per_sample,), # Number of edges to draw
-            generator=self.generator
-        )
+        if self.weight_power == 0:
+            # Equal weights: randint keeps the draws of runs made before weight_power existed
+            random_sample_num = torch.randint(
+                low=0, high=len(self.sizes),            # Available sample indices to draw from
+                size=(self.balanced_edges_per_sample,), # Number of edges to draw
+                generator=self.generator
+            )
+        else:
+            random_sample_num = torch.multinomial(
+                self.sample_probs, self.balanced_edges_per_sample,
+                replacement=True, generator=self.generator,
+            )
         
         # For each sample, draw edges from within that sample
         within = (

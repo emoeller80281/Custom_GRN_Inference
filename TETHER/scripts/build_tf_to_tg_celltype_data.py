@@ -407,7 +407,7 @@ def add_data_args(parser):
     parser.add_argument("--gene_ref_file", type=Path,
                         help="Override the species-specific gene annotation")
     parser.add_argument("--tf_dna_checkpoint", type=Path,
-                        help="Required for hg38; defaults to the notebook checkpoint for mm10")
+                        help="Required for hg38; mm10 default: checkpoints/tf_dna_mm10_3928135/epoch_19.ckpt")
     parser.add_argument(
         "--sample_cache_root", type=Path,
         help="Root of the per-sample caches "
@@ -479,9 +479,8 @@ def finalize_data_args(parser, args):
     if args.tf_dna_checkpoint is None:
         if args.species != "mm10":
             parser.error("--tf_dna_checkpoint is required for hg38")
-        args.tf_dna_checkpoint = (
-            PROJECT_DIR / "checkpoints/new_tf_dna_models/mm10_3831017_epoch_12.ckpt"
-        )
+        # Same path as config.mm10_tf_dna_path and the 03c/03d/03e launchers (part of the cache key)
+        args.tf_dna_checkpoint = PROJECT_DIR / "checkpoints/tf_dna_mm10_3928135/epoch_19.ckpt"
     if not args.tf_dna_checkpoint.is_file():
         parser.error(f"TF-DNA checkpoint not found: {args.tf_dna_checkpoint}")
     if args.sample_cache_root is None:
