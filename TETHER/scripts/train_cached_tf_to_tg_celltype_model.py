@@ -59,6 +59,15 @@ from pytorch_lightning.strategies import DDPStrategy  # noqa: E402
 from models.tf_to_tg_celltype import LitTFTGRegulationModel  # noqa: E402
 
 
+def normalize_slice_name(name):
+    """Cell-type (slice) name as --keep_slice compares it: no outer spaces, inner spaces as "_".
+
+    The caches keep the label-map spelling ("B cells" in the mm10 maps, "B_cells" in hg38), so
+    both the --keep_slice values and the cached names go through this before they are compared.
+    """
+    return str(name).strip().replace(" ", "_")
+
+
 def parse_args(argv=None):
     parser = argparse.ArgumentParser(
         description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter,
@@ -233,7 +242,8 @@ class TwoPercentProgressBar(TQDMProgressBar):
     def _should_update(self, current, total):
         if not self.is_enabled:
             return False
-        if not math.isfinite(total):
+        # total is None in the first batches after a resume from a mid-epoch checkpoint
+        if total is None or not math.isfinite(total):
             return False
         interval = max(1, math.ceil(total / 50))
         return current % interval == 0 or current == total
@@ -638,7 +648,7 @@ def main(argv=None, extra_callbacks=()):
     keep_slices = {}
     for value in args.keep_slice:
         tissue, sample_name, cell_type = value.split(":", 2)
-        keep_slices.setdefault((tissue, sample_name), set()).add(cell_type.strip().replace(" ", "_"))
+        keep_slices.setdefault((tissue, sample_name), set()).add(normalize_slice_name(cell_type))
     if keep_slices:
         unknown_keep = set(keep_slices) - set(source_specs)
         unlisted = set(source_specs) - set(keep_slices)
@@ -650,7 +660,7 @@ def main(argv=None, extra_callbacks=()):
             )
         for spec, (directory, _) in locations.items():
             cached = set().union(*(
-                split["celltypes"] for split in
+                {normalize_slice_name(cell_type) for cell_type in split["celltypes"]} for split in
                 json.loads((directory / BINDING_MANIFEST).read_text())["splits"].values()
             ))
             absent = keep_slices[spec] - cached
@@ -663,7 +673,10 @@ def main(argv=None, extra_callbacks=()):
                      {":".join(spec): sorted(cts) for spec, cts in keep_slices.items()})
 
     def kept(spec, celltypes):
-        return set(celltypes) & keep_slices[spec] if keep_slices else set(celltypes)
+        # Returns the cached spelling, which the holdout and edge filters below compare against.
+        if not keep_slices:
+            return set(celltypes)
+        return {cell_type for cell_type in celltypes if normalize_slice_name(cell_type) in keep_slices[spec]}
 
     if args.auto_holdout_celltypes and holdout_samples:
         # The build step records each split's cell types, so this needs no data loading.
@@ -784,7 +797,7 @@ def main(argv=None, extra_callbacks=()):
                 # --keep_slice also drops the other slices from val and test. As for the training
                 # holdout below, the scores are filtered with the same mask and saved under the
                 # content hash of the filtered frame, where the notebooks look for them.
-                keep = frame["cell_type"].isin(keep_slices[spec]).to_numpy()
+                keep = frame["cell_type"].map(normalize_slice_name).isin(keep_slices[spec]).to_numpy()
                 dropped = int((~keep).sum())
                 if dropped:
                     frame = frame.loc[keep].reset_index(drop=True)
@@ -810,7 +823,7 @@ def main(argv=None, extra_callbacks=()):
                 elif holdout_celltypes:
                     keep = ~frame["cell_type"].isin(holdout_celltypes).to_numpy()
                 if keep_slices:
-                    keep &= frame["cell_type"].isin(keep_slices[spec]).to_numpy()
+                    keep &= frame["cell_type"].map(normalize_slice_name).isin(keep_slices[spec]).to_numpy()
                 removed_edge_count = int((~keep).sum())
                 if removed_edge_count:
                     # Binding rows are positional, so filter both with the same mask.

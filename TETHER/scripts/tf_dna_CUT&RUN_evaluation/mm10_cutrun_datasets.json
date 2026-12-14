@@ -1,0 +1,235 @@
+{
+ "series_notes": {
+  "GSE181104": "Mouse ES cells before GATA6 induction (0 h); author-supplied narrowPeak.",
+  "GSE208742": "Primary astrocytes transduced with FLAG-Ngn2, 2 dpi, anti-FLAG (exogenous Neurog2).",
+  "GSE280851": "iPSC-derived oligodendrocyte precursor cells.",
+  "GSE268433": "Skeletal muscle stem cells from young mice, replicate 1.",
+  "GSE306261": "GFP+ P14 visual cortex astrocytes, normally reared, replicate 2; MACS2 vs IgG.",
+  "GSE144716": "Female limbic tissue, 4 h after estradiol benzoate.",
+  "GSE216661": "Smarce1-AID ES cells + 5-Ph-IAA, 30 min after mitotic release."
+ },
+ "datasets": [
+  {
+   "dataset": "Nanog_ESC_rep1",
+   "tf_name": "Nanog",
+   "series": "GSE181104",
+   "role": "replicate",
+   "assembly": "mm10",
+   "geo_samples": [
+    "GSM5484582"
+   ],
+   "title_keyword": "Nanog_0h_rep1",
+   "files": [
+    "GSM5484582_DL_44_CR_Nanog_0h_rep1_peaks.narrowPeak.gz"
+   ]
+  },
+  {
+   "dataset": "Nanog_ESC_rep2",
+   "tf_name": "Nanog",
+   "series": "GSE181104",
+   "role": "replicate",
+   "assembly": "mm10",
+   "geo_samples": [
+    "GSM5484583"
+   ],
+   "title_keyword": "Nanog_0h_rep2",
+   "files": [
+    "GSM5484583_DL_45_CR_Nanog_0h_rep2_peaks.narrowPeak.gz"
+   ]
+  },
+  {
+   "dataset": "Neurog2_astrocyte_rep1",
+   "tf_name": "Neurog2",
+   "series": "GSE208742",
+   "role": "replicate",
+   "assembly": "mm10",
+   "geo_samples": [
+    "GSM8242622"
+   ],
+   "title_keyword": "FLAG-Ngn2 CUT&RUN on purified Ngn2 transduced Yy1+/+ astrocytes at 2 dpi from WT mice - rep1",
+   "files": [
+    "GSM8242622_CUTRUN_wt_ngn2_cre_Flag_rep1_peaks.narrowPeak.gz"
+   ]
+  },
+  {
+   "dataset": "Neurog2_astrocyte_rep2",
+   "tf_name": "Neurog2",
+   "series": "GSE208742",
+   "role": "replicate",
+   "assembly": "mm10",
+   "geo_samples": [
+    "GSM8242623"
+   ],
+   "title_keyword": "FLAG-Ngn2 CUT&RUN on purified Ngn2 transduced Yy1+/+ astrocytes at 2 dpi from WT mice - rep2",
+   "files": [
+    "GSM8242623_CUTRUN_wt_ngn2_cre_Flag_rep2_peaks.narrowPeak.gz"
+   ]
+  },
+  {
+   "dataset": "Sox6_OPC",
+   "tf_name": "Sox6",
+   "series": "GSE280851",
+   "role": "primary",
+   "assembly": "mm10",
+   "geo_samples": [
+    "GSM8606562"
+   ],
+   "title_keyword": "iPSC OPC, Sox6",
+   "files": [
+    "GSM8606562_iPSC_OPC_48_Sox6_fixed.narrowPeak.gz"
+   ]
+  },
+  {
+   "dataset": "Junb_MuSC",
+   "tf_name": "Junb",
+   "series": "GSE268433",
+   "role": "primary",
+   "assembly": "mm10",
+   "geo_samples": [
+    "GSM8291108"
+   ],
+   "title_keyword": "MuSC, Young, biol rep1",
+   "files": [
+    "GSM8291108_JunB_Young_1_peaks.narrowPeak.gz"
+   ]
+  },
+  {
+   "dataset": "Nr3c1_V1_astrocyte",
+   "tf_name": "Nr3c1",
+   "series": "GSE306261",
+   "role": "primary",
+   "assembly": "mm10",
+   "geo_samples": [
+    "GSM9195877"
+   ],
+   "title_keyword": "GR CUT&RUN on P14 NR V1 GFP+ astrocytes, replicate 2",
+   "files": [
+    "GSM9195877_Astro_NR_GR_R2_peaks.narrowPeak.gz"
+   ]
+  },
+  {
+   "dataset": "Esr1_limbic_rep1",
+   "tf_name": "Esr1",
+   "series": "GSE144716",
+   "role": "replicate",
+   "assembly": "mm10",
+   "geo_samples": [
+    "GSM4785302"
+   ],
+   "title_keyword": "ERa_female_E2_CR_1",
+   "files": [
+    "GSM4785302_ERa_female_E2_1.narrowPeak.gz"
+   ]
+  },
+  {
+   "dataset": "Esr1_limbic_rep2",
+   "tf_name": "Esr1",
+   "series": "GSE144716",
+   "role": "replicate",
+   "assembly": "mm10",
+   "geo_samples": [
+    "GSM4785303"
+   ],
+   "title_keyword": "ERa_female_E2_CR_2",
+   "files": [
+    "GSM4785303_ERa_female_E2_2.narrowPeak.gz"
+   ]
+  },
+  {
+   "dataset": "Sox2_ESC_rep1",
+   "tf_name": "Sox2",
+   "series": "GSE216661",
+   "role": "replicate",
+   "assembly": "mm10",
+   "geo_samples": [
+    "GSM6685447"
+   ],
+   "title_keyword": "AID_iaa_30min_Sox2_rep01.CnR",
+   "files": [
+    "GSM6685447_AID_iaa_30min_Sox2_rep01.narrowPeak.gz"
+   ]
+  },
+  {
+   "dataset": "Sox2_ESC_rep2",
+   "tf_name": "Sox2",
+   "series": "GSE216661",
+   "role": "replicate",
+   "assembly": "mm10",
+   "geo_samples": [
+    "GSM6685452"
+   ],
+   "title_keyword": "AID_iaa_30min_Sox2_rep02.CnR",
+   "files": [
+    "GSM6685452_AID_iaa_30min_Sox2_rep02.narrowPeak.gz"
+   ]
+  }
+ ],
+ "reproducible_sets": [
+  {
+   "dataset": "Nanog_ESC_reproducible",
+   "anchor": "Nanog_ESC_rep1",
+   "require": [
+    "Nanog_ESC_rep2"
+   ],
+   "exclude": [],
+   "description": "replicate-1 peaks overlapping replicate 2"
+  },
+  {
+   "dataset": "Neurog2_astrocyte_reproducible",
+   "anchor": "Neurog2_astrocyte_rep1",
+   "require": [
+    "Neurog2_astrocyte_rep2"
+   ],
+   "exclude": [],
+   "description": "replicate-1 peaks overlapping every other replicate"
+  },
+  {
+   "dataset": "Esr1_limbic_reproducible",
+   "anchor": "Esr1_limbic_rep1",
+   "require": [
+    "Esr1_limbic_rep2"
+   ],
+   "exclude": [],
+   "description": "replicate-1 peaks overlapping every other replicate"
+  },
+  {
+   "dataset": "Sox2_ESC_reproducible",
+   "anchor": "Sox2_ESC_rep1",
+   "require": [
+    "Sox2_ESC_rep2"
+   ],
+   "exclude": [],
+   "description": "replicate-1 peaks overlapping every other replicate"
+  }
+ ],
+ "tf_consensus": {
+  "Nanog": [
+   "TAATKG",
+   "(?=TAAT[GT][GT]|[AC][AC]ATTA)"
+  ],
+  "Neurog2": [
+   "CAGMTG",
+   "(?=CAG[AC]TG|CA[GT]CTG)"
+  ],
+  "Sox6": [
+   "ACAAWG",
+   "(?=ACAA[AT]G|C[AT]TTGT)"
+  ],
+  "Sox2": [
+   "ACAAWG",
+   "(?=ACAA[AT]G|C[AT]TTGT)"
+  ],
+  "Junb": [
+   "TGASTCA",
+   "(?=TGA[CG]TCA)"
+  ],
+  "Nr3c1": [
+   "AGAACA",
+   "(?=AGAACA|TGTTCT)"
+  ],
+  "Esr1": [
+   "AGGTCA",
+   "(?=AGGTCA|TGACCT)"
+  ]
+ }
+}

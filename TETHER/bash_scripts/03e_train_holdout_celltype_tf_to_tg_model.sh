@@ -34,6 +34,10 @@ export NUMEXPR_NUM_THREADS=1
 # (list below) and names the run no_<tissue>. At most 6 jobs run at one time (%6):
 #   sbatch --array=0-11%6 --export=ALL,SPECIES=hg38,HG38_SET=distinct_gt,HOLDOUT_BY_TASK=1 \
 #       TETHER/bash_scripts/03e_train_holdout_celltype_tf_to_tg_model.sh
+# SPECIES=mm10 with SLICE_SET=<name> and HOLDOUT_BY_TASK=1: array task N holds out tissue N of the six mm10 tissues
+# (liver, kidney, skin, brain, hsc, mesc; all samples of a tissue together), with the hg38 distinct_gt model settings:
+#   sbatch --array=0-5%5 --export=ALL,SPECIES=mm10,SLICE_SET=mm10_distinct_tissue,HOLDOUT_BY_TASK=1 \
+#       TETHER/bash_scripts/03e_train_holdout_celltype_tf_to_tg_model.sh
 # These runs use the model settings of the distinct_gt full model from 03d (job 4003314), so the holdout
 # models compare directly with it. First submission: array job 4003957 (2026-11-24).
 
@@ -56,6 +60,7 @@ SPECIES="${SPECIES:-mm10}"
 EXTRA_ARGS=()
 KEEP_ARGS=()
 HOLDOUT_ARGS=()
+HOLDOUTS=()
 # Model settings of the earlier holdout runs; HG38_SET=distinct_gt replaces them.
 MODEL_ARGS=(--lr 3.335e-5 --num_heads 4 --d_model 128)
 if [ "$SPECIES" = "hg38" ]; then
@@ -117,8 +122,7 @@ KEEP_ARGS=(
 )
 # Model settings of the distinct_gt full model (03d, job 4003314).
 MODEL_ARGS=(--lr 6.67e-5 --num_heads 8 --d_model 64)
-if [ "${HOLDOUT_BY_TASK:-0}" = "1" ]; then
-    HOLDOUTS=(
+HOLDOUTS=(
         "liver|ENCODE_liver:liver_adult_ENCDO757VPQ"
         "pbmc|PBMC_10k_multiome:pbmc_10k"
         "orofacial|GSE249497_embryonic_orofacial:CS13_01"
@@ -131,17 +135,7 @@ if [ "${HOLDOUT_BY_TASK:-0}" = "1" ]; then
         "colon|ENCODE_colon:colon_adult_ENCDO186XRB"
         "heart|ENCODE_heart:heart_lv_adult_ENCDO411EVD"
         "pancreas|ENCODE_pancreas:pancreas_adult_ENCDO221IPH"
-    )
-    TASK_ID="${SLURM_ARRAY_TASK_ID:?HOLDOUT_BY_TASK=1 needs an array job (--array=0-11%6)}"
-    if [ "$TASK_ID" -ge "${#HOLDOUTS[@]}" ]; then
-        echo "ERROR: array task ${TASK_ID} >= ${#HOLDOUTS[@]} holdouts" >&2
-        exit 1
-    fi
-    entry="${HOLDOUTS[$TASK_ID]}"
-    HOLDOUT_ARGS=(--holdout_sample "${entry#*|}")
-    RUN_NAME="no_${entry%%|*}"
-    echo "Holdout task ${TASK_ID}: ${HOLDOUT_ARGS[*]} --run_name ${RUN_NAME}"
-fi
+)
 fi
 # Must match 03c: the TF-DNA checkpoint is part of the sample cache key.
 EXTRA_ARGS=(--tf_dna_checkpoint "$PROJECT_DIR/checkpoints/tf_dna_hg38_3930720/epoch_18.ckpt")
@@ -165,9 +159,65 @@ DATASETS=(
     "GSE246464_HSC:old_rep2"
     "mouse_liver:liver_sample"
 )
+# Must match 03c: the TF-DNA checkpoint is part of the sample cache key.
+EXTRA_ARGS=(--tf_dna_checkpoint "$PROJECT_DIR/checkpoints/tf_dna_mm10_3928135/epoch_19.ckpt")
+if [ -n "${SLICE_SET:-}" ]; then
+    # Tissue holdouts of the mm10 slice sets (all samples of a tissue together), with the model settings of the
+    # hg38 distinct_gt runs (03d defaults).
+    MODEL_ARGS=(--lr 6.67e-5 --num_heads 8 --d_model 64)
+    HOLDOUTS=(
+        "liver|mouse_liver:liver_sample"
+        "kidney|kidney:Ctrl_4weeks_1 kidney:Ctrl_4weeks_2 kidney:Ctrl_6months_1"
+        "skin|GSE140203_shareseq:skin_late_anagen"
+        "brain|GSE140203_shareseq:shareseq_brain 10x_E18_mouse_brain:E18_brain"
+        "hsc|GSE246464_HSC:young_rep1 GSE246464_HSC:young_rep2 GSE246464_HSC:old_rep1 GSE246464_HSC:old_rep2"
+        "mesc|mESC:E7.5_rep1 mESC:E7.5_rep2 mESC:E8.0_rep1 mESC:E8.0_rep2 mESC:E8.5_rep1 mESC:E8.5_rep2"
+    )
+fi
 else
     echo "ERROR: SPECIES must be mm10 or hg38, not ${SPECIES}" >&2
     exit 1
+fi
+# SLICE_SET=<name> trains on the slices in bash_scripts/slice_sets/<name>.tsv only (one TISSUE:SAMPLE:CELLTYPE
+# per line, "#" starts a comment). The samples of the file replace DATASETS, and each line becomes a --keep_slice.
+if [ -n "${SLICE_SET:-}" ]; then
+    SLICE_FILE="$PROJECT_DIR/bash_scripts/slice_sets/${SLICE_SET}.tsv"
+    if [ ! -f "$SLICE_FILE" ]; then
+        echo "ERROR: no slice set file $SLICE_FILE" >&2
+        exit 1
+    fi
+    KEEP_ARGS=()
+    DATASETS=()
+    while IFS= read -r line || [ -n "$line" ]; do
+        line="${line%%#*}"
+        line="$(echo "$line" | sed 's/[[:space:]]*$//')"
+        [ -z "$line" ] && continue
+        KEEP_ARGS+=(--keep_slice "$line")
+        sample="${line%:*}"
+        [[ " ${DATASETS[*]} " == *" $sample "* ]] || DATASETS+=("$sample")
+    done < "$SLICE_FILE"
+    echo "SLICE_SET ${SLICE_SET}: $((${#KEEP_ARGS[@]} / 2)) slices in ${#DATASETS[@]} samples"
+fi
+
+# HOLDOUT_BY_TASK=1: array task N holds out entry N of HOLDOUTS ("name|TISSUE:SAMPLE [TISSUE:SAMPLE ...]")
+# and names the run no_<name>.
+if [ "${HOLDOUT_BY_TASK:-0}" = "1" ]; then
+    if [ "${#HOLDOUTS[@]}" -eq 0 ]; then
+        echo "ERROR: HOLDOUT_BY_TASK=1 needs HG38_SET=distinct_gt (hg38) or SLICE_SET (mm10)" >&2
+        exit 1
+    fi
+    TASK_ID="${SLURM_ARRAY_TASK_ID:?HOLDOUT_BY_TASK=1 needs an array job, e.g. --array=0-$((${#HOLDOUTS[@]} - 1))}"
+    if [ "$TASK_ID" -ge "${#HOLDOUTS[@]}" ]; then
+        echo "ERROR: array task ${TASK_ID} >= ${#HOLDOUTS[@]} holdouts" >&2
+        exit 1
+    fi
+    entry="${HOLDOUTS[$TASK_ID]}"
+    HOLDOUT_ARGS=()
+    for spec in ${entry#*|}; do
+        HOLDOUT_ARGS+=(--holdout_sample "$spec")
+    done
+    RUN_NAME="no_${entry%%|*}"
+    echo "Holdout task ${TASK_ID}: ${HOLDOUT_ARGS[*]} --run_name ${RUN_NAME}"
 fi
 DATASET_ARGS=()
 for dataset in "${DATASETS[@]}"; do

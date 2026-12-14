@@ -419,6 +419,10 @@ class LitTFTGRegulationModel(pl.LightningModule):
         self._lr_factor = None
         self._celltype_metric_history = {"val": {}, "test": {}}
         self._hidden_wandb_metrics = set()
+        # Latest validation ROC/PR curves and the epoch they were last logged at (see
+        # CURVE_LOG_EVERY): on_train_end logs the final curves if that epoch was skipped.
+        self._last_val_curves = None
+        self._curves_logged_epoch = None
         self._prev_batch_end_time = None
         self._epoch_start_time = None
         self._step_start_time = None
@@ -572,12 +576,19 @@ class LitTFTGRegulationModel(pl.LightningModule):
     def on_test_epoch_start(self):
         self._predictions["test"].clear()
 
-    def _record_celltype_metric(self, stage, key, value):
+    def _metric_epoch(self, stage):
         # The explicit step-zero validation is epoch 0. Validation after the first
         # training epoch is epoch 1, although Lightning's current_epoch is still 0.
         epoch = int(self.current_epoch)
         if stage == "val" and self.global_step > 0:
             epoch += 1
+        return epoch
+
+    def _record_celltype_metric(self, stage, key, value):
+        # The one-batch sanity validation of a resumed run would overwrite the last epoch
+        if self.trainer.sanity_checking:
+            return
+        epoch = self._metric_epoch(stage)
 
         series = self._celltype_metric_history[stage].setdefault(
             key.removeprefix(f"{stage}/"), {"epochs": [], "values": []}
@@ -595,6 +606,21 @@ class LitTFTGRegulationModel(pl.LightningModule):
             # W&B panel for every sample/cell-type/metric combination.
             experiment.define_metric(key, hidden=True)
             self._hidden_wandb_metrics.add(key)
+
+    # W&B keeps every logged table as a new file. Per-epoch history charts therefore grew
+    # with the square of the epoch count (about 200 MB for a 165-epoch, 74-slice run), and
+    # a W&B table holds at most 10,000 rows. So the history charts are logged once, in
+    # on_train_end, and the ROC/PR curve tables only every CURVE_LOG_EVERY epochs.
+    # The per-slice scalar metrics are still logged every epoch.
+    CURVE_LOG_EVERY = 10
+    WANDB_TABLE_MAX_ROWS = 10_000
+
+    def on_train_end(self):
+        if getattr(self.trainer, "fast_dev_run", False):
+            return
+        self._log_combined_celltype_metrics("val")
+        if self._last_val_curves is not None and self._curves_logged_epoch != self._last_val_curves[0]:
+            self._log_validation_curves(*self._last_val_curves[1:])
 
     def _log_combined_celltype_metrics(self, stage):
         history = self._celltype_metric_history[stage]
@@ -619,9 +645,19 @@ class LitTFTGRegulationModel(pl.LightningModule):
             )
             if not ordered:
                 continue
+            # Stay under the W&B row limit: keep evenly spaced epochs (first and last
+            # included) when slices x epochs is larger.
+            max_points = max(2, self.WANDB_TABLE_MAX_ROWS // len(ordered))
+            xs, ys = [], []
+            for _, series in ordered:
+                keep = np.arange(len(series["epochs"]))
+                if len(keep) > max_points:
+                    keep = np.unique(np.linspace(0, len(keep) - 1, max_points).round().astype(int))
+                xs.append([series["epochs"][i] for i in keep])
+                ys.append([series["values"][i] for i in keep])
             charts[f"val/celltype_{metric}_history"] = wandb.plot.line_series(
-                xs=[series["epochs"] for _, series in ordered],
-                ys=[series["values"] for _, series in ordered],
+                xs=xs,
+                ys=ys,
                 keys=[name for name, _ in ordered],
                 title=title,
                 xname="Epoch",
@@ -794,11 +830,14 @@ class LitTFTGRegulationModel(pl.LightningModule):
         for metric, values in macro.items():
             if values:
                 self.log(f"{stage}/macro_celltype_{metric}", float(np.mean(values)))
-        self._log_combined_celltype_metrics(stage)
-        if stage == "val":
-            self._log_validation_curves(
-                overall_roc, overall_pr, celltype_roc, celltype_pr_lift
-            )
+        if stage == "val" and not self.trainer.sanity_checking:
+            epoch = self._metric_epoch(stage)
+            self._last_val_curves = (epoch, overall_roc, overall_pr, celltype_roc, celltype_pr_lift)
+            if epoch % self.CURVE_LOG_EVERY == 0:
+                self._log_validation_curves(
+                    overall_roc, overall_pr, celltype_roc, celltype_pr_lift
+                )
+                self._curves_logged_epoch = epoch
 
     def on_save_checkpoint(self, checkpoint):
         checkpoint["celltype_metric_history"] = self._celltype_metric_history

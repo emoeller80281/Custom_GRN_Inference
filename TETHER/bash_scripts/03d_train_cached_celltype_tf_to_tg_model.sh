@@ -24,6 +24,9 @@
 # Extra CLI arguments override the defaults below.
 # SPECIES selects the datasets (default mm10), and must match the 03c run that built the caches:
 #   sbatch --export=ALL,SPECIES=hg38 TETHER/bash_scripts/03d_train_cached_celltype_tf_to_tg_model.sh
+# SLICE_SET=<name> trains on the slices of bash_scripts/slice_sets/<name>.tsv (for example the mm10 set):
+#   sbatch --gres=gpu:a100:1 --ntasks-per-node=1 --mem=128G --export=ALL,SPECIES=mm10,SLICE_SET=mm10_distinct_tissue \
+#       TETHER/bash_scripts/03d_train_cached_celltype_tf_to_tg_model.sh --run_name mm10_distinct_tissue_slow_decay
 # HG38_SET=distinct_gt trains on one slice per ground truth (13 slices, 12 samples; see the list below):
 #   sbatch --export=ALL,SPECIES=hg38,HG38_SET=distinct_gt TETHER/bash_scripts/03d_train_cached_celltype_tf_to_tg_model.sh --run_name distinct_gt
 #
@@ -134,9 +137,31 @@ DATASETS=(
     "GSE246464_HSC:old_rep2"
     "mouse_liver:liver_sample"
 )
+# Must match 03c: the TF-DNA checkpoint is part of the sample cache key.
+EXTRA_ARGS=(--tf_dna_checkpoint "$PROJECT_DIR/checkpoints/tf_dna_mm10_3928135/epoch_19.ckpt")
 else
     echo "ERROR: SPECIES must be mm10 or hg38, not ${SPECIES}" >&2
     exit 1
+fi
+# SLICE_SET=<name> trains on the slices in bash_scripts/slice_sets/<name>.tsv only (one TISSUE:SAMPLE:CELLTYPE
+# per line, "#" starts a comment). The samples of the file replace DATASETS, and each line becomes a --keep_slice.
+if [ -n "${SLICE_SET:-}" ]; then
+    SLICE_FILE="$PROJECT_DIR/bash_scripts/slice_sets/${SLICE_SET}.tsv"
+    if [ ! -f "$SLICE_FILE" ]; then
+        echo "ERROR: no slice set file $SLICE_FILE" >&2
+        exit 1
+    fi
+    KEEP_ARGS=()
+    DATASETS=()
+    while IFS= read -r line || [ -n "$line" ]; do
+        line="${line%%#*}"
+        line="$(echo "$line" | sed 's/[[:space:]]*$//')"
+        [ -z "$line" ] && continue
+        KEEP_ARGS+=(--keep_slice "$line")
+        sample="${line%:*}"
+        [[ " ${DATASETS[*]} " == *" $sample "* ]] || DATASETS+=("$sample")
+    done < "$SLICE_FILE"
+    echo "SLICE_SET ${SLICE_SET}: $((${#KEEP_ARGS[@]} / 2)) slices in ${#DATASETS[@]} samples"
 fi
 # DATASETS_OVERRIDE (space-separated "dataset:sample" entries) replaces the list above, e.g. for a
 # control run on a subset. Set it in the submitting shell and keep ALL in --export:

@@ -10,10 +10,17 @@
 #SBATCH --mem=24G
 #SBATCH --time=02:00:00
 
-# Submit from the repository root after running the recorded download commands:
-# sbatch TETHER/bash_scripts/run_tf_dna_cutrun_evaluation.sh
+# Submit from the repository root after running the recorded download commands. Give the notebook
+# (under TETHER/scripts/tf_dna_CUT&RUN_evaluation/) as the only argument:
+# sbatch TETHER/bash_scripts/run_tf_dna_cutrun_evaluation.sh "TETHER/scripts/tf_dna_CUT&RUN_evaluation/mm10_tf_dna_vs_cut&run.ipynb"
+# sbatch TETHER/bash_scripts/run_tf_dna_cutrun_evaluation.sh "TETHER/scripts/tf_dna_CUT&RUN_evaluation/hg38_tf_dna_vs_cut&run.ipynb"
 # The executed notebook is saved in place, including outputs from failed runs.
 set -eo pipefail
+if [[ $# -ne 1 ]]; then
+    echo "Usage: sbatch $0 <notebook path, relative to the repository root>" >&2
+    exit 1
+fi
+export TF_DNA_CUTRUN_NOTEBOOK="$1"
 if [[ -z "${SLURM_JOB_ID:-}" || "$(hostname)" == *hgtw* ]]; then
     echo "Submit with sbatch; this script must run on a compute node." >&2
     exit 1
@@ -32,7 +39,9 @@ import ast
 import nbformat
 from nbclient import NotebookClient
 
-notebook_path = Path("TETHER/scripts/model_evaluation/tf_dna_vs_cut&run.ipynb").resolve()
+import os
+notebook_path = Path(os.environ["TF_DNA_CUTRUN_NOTEBOOK"]).resolve()
+assert notebook_path.is_file(), notebook_path
 notebook = nbformat.read(notebook_path, as_version=4)
 nbformat.validate(notebook)
 for cell_number, cell in enumerate(notebook.cells):

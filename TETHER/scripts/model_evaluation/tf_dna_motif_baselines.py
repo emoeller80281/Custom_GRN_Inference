@@ -36,6 +36,7 @@ import io
 import logging
 import os
 import re
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -144,8 +145,12 @@ def run_homer_mscore(sequences, motifs, work_dir, tag):
     homer2 find -mscore for one TF. sequences: array of str. Returns, per sequence, the
     maximum over the motifs of (best motif score - the motif's detection threshold).
     """
-    fasta = work_dir / f"{tag}.fa"
-    motif_file = work_dir / f"{tag}.motif"
+    # homer2 writes temporary .seq/.group files in its working directory with names that two
+    # processes started at the same moment can share, so each call runs in its own directory.
+    run_dir = work_dir / tag
+    run_dir.mkdir()
+    fasta = run_dir / f"{tag}.fa"
+    motif_file = run_dir / f"{tag}.motif"
     with open(fasta, "w") as handle:
         for i, sequence in enumerate(sequences):
             handle.write(f">{i}\n{sequence}\n")
@@ -153,10 +158,9 @@ def run_homer_mscore(sequences, motifs, work_dir, tag):
 
     result = subprocess.run(
         [str(HOMER2), "find", "-i", str(fasta), "-m", str(motif_file), "-mscore"],
-        capture_output=True, text=True, check=True,
+        capture_output=True, text=True, check=True, cwd=run_dir,
     )
-    fasta.unlink()
-    motif_file.unlink()
+    shutil.rmtree(run_dir)
 
     scores = pd.read_csv(
         io.StringIO(result.stdout), sep="\t", header=None,
@@ -410,7 +414,10 @@ def summarize_test_set(edges, per_tf):
 def run_cutrun(args):
     cutrun_dir = args.cutrun_dir
     predictions = pd.read_parquet(cutrun_dir / "binding_predictions.parquet")
-    metric_summary = pd.read_csv(cutrun_dir / "metric_summary.tsv", sep="\t")
+    # The notebook reads homer_scores.parquet (HOMER cell) before it writes metric_summary.tsv.
+    # On a first run, write the HOMER scores only; run this mode again after the notebook for the summary.
+    metric_summary_path = cutrun_dir / "metric_summary.tsv"
+    metric_summary = pd.read_csv(metric_summary_path, sep="\t") if metric_summary_path.is_file() else None
     logging.info(f"{len(predictions):,} CUT&RUN and background windows, {predictions['dataset'].nunique()} datasets")
 
     tf_names = sorted(predictions["tf_name"].unique())
@@ -448,6 +455,11 @@ def run_cutrun(args):
         predictions[["row_id", "model_binding_score", "motif_scores"]], on="row_id", validate="one_to_one",
     ).rename(columns={"motif_scores": "sliding_window_score"})
     scored.drop(columns="sequence").to_parquet(cutrun_dir / "homer_scores.parquet", index=False)
+    homer_motif_map_table(homer_by_tf).to_csv(cutrun_dir / "homer_motif_map.tsv", sep="\t", index=False)
+    if metric_summary is None:
+        logging.info(f"No metric_summary.tsv in {cutrun_dir}: wrote homer_scores.parquet and homer_motif_map.tsv only. "
+                     "Run the notebook, then run this mode again for metric_summary_with_homer.tsv")
+        return
 
     rows = []
     for dataset, group in scored.groupby("dataset", sort=False):
@@ -463,12 +475,14 @@ def run_cutrun(args):
             })
         rows.append(row)
     homer_summary = pd.DataFrame(rows)
-    summary = metric_summary.merge(homer_summary, on="dataset", how="left", validate="one_to_one")
+    # The notebook can already hold HOMER columns from homer_scores.parquet: this script's values replace them
+    overlap = [c for c in homer_summary.columns if c != "dataset" and c in metric_summary.columns]
+    summary = metric_summary.drop(columns=overlap).merge(homer_summary, on="dataset", how="left",
+                                                         validate="one_to_one")
     summary["homer_motifs"] = summary["tf_name"].map(
         lambda tf: "; ".join(m["name"] for m in homer_by_tf.get(tf, [])))
     summary["model_minus_homer_auroc"] = summary["model_auroc"] - summary["homer_auroc"]
     summary.to_csv(cutrun_dir / "metric_summary_with_homer.tsv", sep="\t", index=False)
-    homer_motif_map_table(homer_by_tf).to_csv(cutrun_dir / "homer_motif_map.tsv", sep="\t", index=False)
 
     pd.set_option("display.width", 200)
     print(summary[["dataset", "tf_name", "positive_windows", "model_auroc", "motif_auroc", "homer_auroc",

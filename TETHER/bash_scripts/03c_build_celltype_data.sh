@@ -111,6 +111,9 @@ DATASETS=(
     "GSE246464_HSC:old_rep2"
     "mouse_liver:liver_sample"
 )
+# TF-DNA model of the mm10 TF cache (tf_dna_cache_site_merged_overlap_filtered); without it the script
+# default would be the old mm10_3831017_epoch_12.
+EXTRA_ARGS=(--tf_dna_checkpoint "$PROJECT_DIR/checkpoints/tf_dna_mm10_3928135/epoch_19.ckpt")
 fi
 
 TASK_ID=${SLURM_ARRAY_TASK_ID:-0}

@@ -43,6 +43,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from scripts.train_cached_tf_to_tg_celltype_model import (
     PROJECT_DIR,
     TFTGEdgeBagDataset,
+    normalize_slice_name,
 )
 
 from scripts.build_tf_to_tg_celltype_data import (
@@ -429,7 +430,9 @@ def load_split_edges(source, split_name, run_config, binding_scorer, run_dir,
     scores = find_cached_binding_scores(source, split_name, split_df, run_config)
 
     if celltypes is not None:
-        keep = split_df["cell_type"].isin(celltypes).to_numpy()
+        # celltypes may mix the run_config spelling and --keep_slice names; compare both normalized.
+        wanted = {normalize_slice_name(cell_type) for cell_type in celltypes}
+        keep = split_df["cell_type"].map(normalize_slice_name).isin(wanted).to_numpy()
         split_df = split_df.loc[keep].reset_index(drop=True)
         if scores is not None:
             scores = scores[torch.from_numpy(keep)]
@@ -611,7 +614,7 @@ def main():
     keep_slices = {}
     for value in run_config.get("keep_slice", []):
         tissue, sample_name, celltype = value.split(":", 2)
-        keep_slices.setdefault((tissue, sample_name), set()).add(celltype.replace(" ", "_"))
+        keep_slices.setdefault((tissue, sample_name), set()).add(normalize_slice_name(celltype))
     if keep_slices:
         logging.info(f"Keeping only the run's --keep_slice slices: {sorted(run_config['keep_slice'])}")
     if args.holdout_celltypes_only and not holdout_celltypes:
@@ -680,7 +683,9 @@ def main():
         celltypes = holdout_celltypes if args.holdout_celltypes_only else None
         if keep_slices:
             kept = keep_slices.get((tissue, sample_name), set())
-            celltypes = kept if celltypes is None else celltypes & kept
+            celltypes = kept if celltypes is None else {
+                cell_type for cell_type in celltypes if normalize_slice_name(cell_type) in kept
+            }
         split_grns = []
         for split_name in CHROMOSOME_SPLITS:
             edges, scores = load_split_edges(
