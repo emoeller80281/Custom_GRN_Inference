@@ -57,10 +57,16 @@ from experiment_filter import listed_by_term, load_excluded, select_rows, term_k
 
 PROJECT_DIR = HERE.parents[2]
 DATA_DIR = PROJECT_DIR / "data"
-# TF table of the current TF-DNA model of each genome: only TFs in it keep edges. hg38 moved to the
-# site-merged, overlap-filtered cache (1,047 TFs, 2026-10-30; model hg38_3930720); mm10's current model
-# uses tf_dna_cache/ (2026-10-22). Change a genome here when its model changes; --tf_table overrides.
-TF_DNA_CACHE = {"hg38": "tf_dna_cache_site_merged_overlap_filtered", "mm10": "tf_dna_cache"}
+# TF table of the current TF-DNA model of each genome: only TFs in it keep edges. Both genomes now use the
+# site-merged, overlap-filtered cache: hg38 since 2026-10-30 (1,047 TFs, model hg38_3930720), mm10 since
+# 2026-12-16 (model mm10_3928135 was trained on it). Kept in step with TF_DNA_CACHE_DIRNAMES in config.py.
+# The mm10 change does not alter any ground truth: the two mm10 caches hold a byte-identical
+# tf_name_to_idx.csv (443 TFs) and this script reads nothing else from the cache.
+# Change a genome here when its model changes; --tf_table overrides.
+TF_DNA_CACHE = {
+    "hg38": "tf_dna_cache_site_merged_overlap_filtered",
+    "mm10": "tf_dna_cache_site_merged_overlap_filtered",
+}
 TF_IDX = PROJECT_DIR / "TETHER" / "cached_data" / "{organism}" / "{cache}" / "tf_name_to_idx.csv"
 
 # Matches MAX_PEAK_DISTANCE in build_peak_to_gene_dist.py, so the label side and the input
@@ -316,7 +322,7 @@ def main() -> None:
                          "because of them (see experiment_filter.py)")
     ap.add_argument("--tf_table", type=Path, default=None,
                     help="tf_name_to_idx.csv of the TF-DNA model (default: TF_DNA_CACHE[organism]: "
-                         "hg38 tf_dna_cache_site_merged_overlap_filtered/, mm10 tf_dna_cache/)")
+                         "tf_dna_cache_site_merged_overlap_filtered/ for both hg38 and mm10)")
     ap.add_argument("--cell_types", nargs="*", default=None)
     ap.add_argument("--report_tag", default=None,
                     help="breadth report name, gt_breadth_<tag>.tsv (default: the organism). "

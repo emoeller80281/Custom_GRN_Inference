@@ -101,8 +101,17 @@ TF_DNA_CACHE_DIRNAME = "tf_dna_cache"
 # TF-DNA cache of each species' current TF-DNA model: its TF table (tf_name_to_idx.csv), TF embeddings and
 # masks are what TF-TG training and inference index with tf_idx, so they must be the model's own.
 # hg38: hg38_3930720_epoch_18 was trained on the site-merged, overlap-filtered cache (1,047 TFs, 2026-10-30);
-# the older hg38 tf_dna_cache/ (983 TFs) belongs to the previous model. mm10 uses tf_dna_cache/.
-TF_DNA_CACHE_DIRNAMES = {"mm10": TF_DNA_CACHE_DIRNAME, "hg38": "tf_dna_cache_site_merged_overlap_filtered"}
+# the older hg38 tf_dna_cache/ (983 TFs) belongs to the previous model.
+# mm10: both species now point at the site-merged, overlap-filtered cache. mm10_3928135 was trained on it
+# (its W&B config records --cache_dir .../mm10/tf_dna_cache_site_merged_overlap_filtered), while this map
+# said tf_dna_cache/ until 2026-12-16. For mm10 the two caches hold the same 443 TFs and byte-identical
+# tf_name_to_idx.csv, tf_embeddings.pt, tf_masks.pt and tf_lengths.pt, so no TF-TG model or cache built off
+# the old name is mis-indexed; they differ only in the peak universe (9,928,560 vs 8,739,106 peaks) and the
+# edge set, which is what peak-side code -- ground truth building and TF-DNA evaluation -- must match.
+TF_DNA_CACHE_DIRNAMES = {
+    "mm10": "tf_dna_cache_site_merged_overlap_filtered",
+    "hg38": "tf_dna_cache_site_merged_overlap_filtered",
+}
 
 
 def tf_dna_cache_dir(species_name: str) -> Path:
