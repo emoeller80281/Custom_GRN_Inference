@@ -1,0 +1,50 @@
+{
+    "hg38": {
+        "grn_suffix": "_cells100",
+        "comparison_tag": "hg38_distinct_gt_holdouts_cells100",
+        "exclude_celltypes": [],
+        "exclude_samples": [],
+        "model_run_dict": {
+            "no_liver": "celltype_no_liver_4004276_20261124_172501_374357",
+            "no_pbmc": "celltype_no_pbmc_4004289_20261124_182336_220281",
+            "no_orofacial": "celltype_no_orofacial_4004290_20261124_182448_082140",
+            "no_femur": "celltype_no_femur_4004298_20261124_185838_487264",
+            "no_lung": "celltype_no_lung_4004299_20261124_185946_777500",
+            "no_bone_marrow": "celltype_no_bone_marrow_4004885_20261125_054531_692695",
+            "no_epidermis": "celltype_no_epidermis_4037007_20261125_130954_446663",
+            "no_spleen": "celltype_no_spleen_4038518_20261125_133133_652153",
+            "no_bile_duct": "celltype_no_bile_duct_4041449_20261125_200316_947428",
+            "no_colon": "celltype_no_colon_4041498_20261125_223011_022329",
+            "no_heart": "celltype_no_heart_4041502_20261126_005702_613487",
+            "no_pancreas": "celltype_no_pancreas_4004235_20261126_122915_911477"
+        },
+        "tf_dna_input_cache_dir": "/gpfs/Labs/Uzun/SCRIPTS/PROJECTS/2024.SINGLE_CELL_GRN_INFERENCE.MOELLER/TETHER/cached_data/hg38/tf_dna_cache_site_merged_overlap_filtered",
+        "tf_dna_model_path": "/gpfs/Labs/Uzun/SCRIPTS/PROJECTS/2024.SINGLE_CELL_GRN_INFERENCE.MOELLER/TETHER/checkpoints/tf_dna_hg38_3930720/epoch_18.ckpt",
+        "tf_dna_test_set_binding_file": "/gpfs/Labs/Uzun/SCRIPTS/PROJECTS/2024.SINGLE_CELL_GRN_INFERENCE.MOELLER/TETHER/new_testing_results/tf_dna_prediction_eval_data/hg38_tf_dna_motif_baselines.parquet",
+        "cut_and_run_binding_file": "/gpfs/Labs/Uzun/SCRIPTS/PROJECTS/2024.SINGLE_CELL_GRN_INFERENCE.MOELLER/TETHER/new_testing_results/tf_dna_cutrun_hg38_hg38_3930720_epoch_18/metric_summary.tsv",
+        "response_to_motif_file": "/gpfs/Labs/Uzun/SCRIPTS/PROJECTS/2024.SINGLE_CELL_GRN_INFERENCE.MOELLER/TETHER/new_plots/tf_dna_binding_evaluation/hg38/tf_dna_response_to_motif.tsv",
+        "comparison_plot_dir": "/gpfs/Labs/Uzun/SCRIPTS/PROJECTS/2024.SINGLE_CELL_GRN_INFERENCE.MOELLER/TETHER/new_plots/method_comparison_hg38_distinct_gt_holdouts_cells100"
+    },
+    "mm10": {
+        "grn_suffix": "_cells100",
+        "comparison_tag": "mm10_distinct_tissue_holdouts_cells100",
+        "exclude_celltypes": [],
+        "exclude_samples": [
+            "Ctrl_6months_1"
+        ],
+        "model_run_dict": {
+            "no_liver": "celltype_no_liver_tw05_4065272_20261214_122924_528317",
+            "no_kidney": "celltype_no_kidney_tw05_4065273_20261214_122924_530518",
+            "no_skin": "celltype_no_skin_tw05_4065274_20261214_122924_537496",
+            "no_brain": "celltype_no_brain_tw05_4065279_20261214_130005_443771",
+            "no_hsc": "celltype_no_hsc_tw05_4065284_20261214_131632_225423",
+            "no_mesc": "celltype_no_mesc_tw05_4065271_20261215_134228_971969"
+        },
+        "tf_dna_input_cache_dir": "/gpfs/Labs/Uzun/SCRIPTS/PROJECTS/2024.SINGLE_CELL_GRN_INFERENCE.MOELLER/TETHER/cached_data/mm10/tf_dna_cache_site_merged_overlap_filtered",
+        "tf_dna_model_path": "/gpfs/Labs/Uzun/SCRIPTS/PROJECTS/2024.SINGLE_CELL_GRN_INFERENCE.MOELLER/TETHER/checkpoints/tf_dna_mm10_3928135/epoch_19.ckpt",
+        "tf_dna_test_set_binding_file": "/gpfs/Labs/Uzun/SCRIPTS/PROJECTS/2024.SINGLE_CELL_GRN_INFERENCE.MOELLER/TETHER/new_testing_results/tf_dna_prediction_eval_data/mm10_tf_dna_motif_baselines.parquet",
+        "cut_and_run_binding_file": "/gpfs/Labs/Uzun/SCRIPTS/PROJECTS/2024.SINGLE_CELL_GRN_INFERENCE.MOELLER/TETHER/new_testing_results/tf_dna_cutrun_mm10_mm10_3928135_epoch_19/metric_summary.tsv",
+        "response_to_motif_file": "/gpfs/Labs/Uzun/SCRIPTS/PROJECTS/2024.SINGLE_CELL_GRN_INFERENCE.MOELLER/TETHER/new_plots/tf_dna_binding_evaluation/mm10/tf_dna_response_to_motif.tsv",
+        "comparison_plot_dir": "/gpfs/Labs/Uzun/SCRIPTS/PROJECTS/2024.SINGLE_CELL_GRN_INFERENCE.MOELLER/TETHER/new_plots/method_comparison_mm10_distinct_tissue_holdouts_cells100"
+    }
+}
